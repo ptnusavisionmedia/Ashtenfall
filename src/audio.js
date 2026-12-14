@@ -1,3 +1,5 @@
+import { armourContact, attackProfile, bladePass } from './attackAudio.js'
+
 // The score uses eighth-note positions. Each row holds a bass note, a third
 // and two notes of the bell melody, all in MIDI pitches.
 const score = [
@@ -17,9 +19,6 @@ const cooldown = {
   hover: 0.076,
   choose: 0.081,
   start: 1,
-  swing: 0.16,
-  heavy: 0.28,
-  enemySwing: 0.27,
   dodge: 0.28,
   land: 0.22,
   parry: 0.17,
@@ -41,6 +40,7 @@ export class Sound {
     this.muted = false
     this.mode = 'title'
     this.voices = new Map()
+    this.swings = new Map()
     this.last = new Map()
     this.tick = this.tick.bind(this)
   }
@@ -77,9 +77,11 @@ export class Sound {
     limiter.release.value = 0.219
     limiter.connect(this.master)
     this.effects = c.createGain()
+    this.attacks = c.createGain()
     this.musicBus = c.createGain()
     this.musicBus.connect(limiter)
     this.effects.connect(limiter)
+    this.attacks.connect(limiter)
 
     // Two short, damped reflections in place of a large convolution buffer.
     const echo = c.createBiquadFilter()
@@ -91,6 +93,11 @@ export class Sound {
     room.gain.value = 0.46
     this.effects.connect(room)
     room.connect(echo)
+    // Keep successive cuts clear of the score's long, rhythmic echoes.
+    const reflection = c.createGain()
+    reflection.gain.value = 0.12
+    this.attacks.connect(reflection)
+    reflection.connect(echo)
     for (const side of [-1, 1]) {
       const delay = c.createDelay(0.42)
       delay.delayTime.value = side < 0 ? 0.194 : 0.283
@@ -109,6 +116,9 @@ export class Sound {
     this.noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate)
     const samples = this.noise.getChannelData(0)
     for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1
+    this.clash = armourContact(c)
+    this.crush = armourContact(c, { overhead: true })
+    this.pierce = armourContact(c, { thrust: true })
     const timbre = (levels) =>
       c.createPeriodicWave(new Float32Array(levels.length), Float32Array.from(levels))
     this.bow = timbre([0, 1, 0.49, 0.29, 0.14, 0.205, 0.082, 0.029, 0.021, 0.043, 0.017])
@@ -130,6 +140,8 @@ export class Sound {
     const t = this.ctx.currentTime
     this.master.gain.setTargetAtTime(this.silent ? 0 : 0.78, t, 0.024)
     this.effects.gain.setTargetAtTime(this.sfx / 100, t, 0.025)
+    this.attacks.gain.setTargetAtTime(this.sfx / 100, t, 0.025)
+    if (this.silent || !this.sfx) this.syncSwings()
     this.musicBus.gain.setTargetAtTime(this.music / 100, t, 0.062)
     this.tick()
   }
@@ -142,6 +154,7 @@ export class Sound {
     if (name === this.mode) return
     this.mode = name
     if (!this.ctx) return
+    if (name !== 'battle' && name !== 'rage') this.syncSwings()
     const t = this.ctx.currentTime
     const old = this.track
     old.gain.setTargetAtTime(0, t, 0.093)
@@ -267,9 +280,65 @@ export class Sound {
     this.voice(bus, src, filter, t, gain, duration, attack)
   }
 
-  play(name) {
+  stopSwing(key) {
+    const pass = this.swings.get(key)
+    if (!pass) return
+    this.swings.delete(key)
+    const t = this.ctx.currentTime
+    pass.output.gain.setTargetAtTime(0, t, 0.005)
+    pass.source.stop(t + 0.026)
+  }
+
+  // Guard can interrupt even during parry cooldown, with no raiseGuard
+  // sound. Observe the actual action change, including hits and staggers.
+  syncSwings(battle) {
+    for (const [key, pass] of this.swings) {
+      if (battle?.[key].action !== pass.action) this.stopSwing(key)
+    }
+  }
+
+  attack(name, battle, cameraYaw) {
+    const c = this.ctx
+    const key = name === 'enemySwing' ? 'b' : 'p'
+    const actor = battle[key]
+    this.stopSwing(key)
+    if (this.voices.size >= 42) return
+    const hit = name === 'impact'
+    const clip = hit
+      ? { source: c.createBufferSource(), output: c.createGain() }
+      : bladePass(c, this.noise, actor, key === 'b', cameraYaw ?? battle.p.yaw)
+    const { source, output } = clip
+    if (hit) {
+      const shape = attackProfile(actor)
+      source.buffer = shape.thrust ? this.pierce : shape.overhead ? this.crush : this.clash
+      source.playbackRate.value = (0.96 + Math.random() * 0.08) * Math.sqrt(shape.pitch)
+      output.gain.value = 0.71 * shape.weight
+      source.connect(output)
+    } else {
+      clip.action = actor.action
+      this.swings.set(key, clip)
+    }
+    output.connect(this.attacks)
+    this.voices.set(source, this.attacks)
+    source.onended = () => {
+      if (this.swings.get(key) === clip) this.swings.delete(key)
+      this.voices.delete(source)
+      source.disconnect()
+      output.disconnect()
+    }
+    const t = c.currentTime
+    source.start(t, hit ? 0 : Math.random() * this.noise.duration)
+    if (!hit) source.stop(t + clip.duration)
+  }
+
+  play(name, battle, cameraYaw) {
     const c = this.ctx
     if (!c || c.state === 'closed' || this.silent || !this.sfx) return
+    if (name === 'swing' || name === 'heavy' || name === 'enemySwing' || name === 'impact') {
+      if (battle) this.attack(name, battle, cameraYaw)
+      return
+    }
+    if (name === 'parry' || name === 'block' || name === 'hurt') this.stopSwing('b')
     const t = c.currentTime
     if (t - (this.last.get(name) ?? -10) < (cooldown[name] ?? 0.087)) return
     this.last.set(name, t)
@@ -302,35 +371,11 @@ export class Sound {
         air(2400, 738, 0.084, 0.153, 0.012, 0.034 * bend)
         ring(1137 * bend, 0.017, 0.137, 0.057 * bend)
         break
-      case 'swing':
-      case 'heavy':
-      case 'enemySwing': {
-        const light = name === 'swing'
-        const enemy = name === 'enemySwing'
-        // Swings are cued ahead of contact. Crest slightly early so the hit
-        // transient remains audible, with a longer wake for the larger blade.
-        const lead = light ? 0.095 : enemy ? 0.212 : 0.171
-        const tail = light ? 0.212 : enemy ? 0.341 : 0.276
-        const pitch = light ? 1 : enemy ? 0.54 : 0.72
-        air(424 * pitch, 2360 * pitch, 0.342, lead + 0.091, lead * 0.59)
-        air(1880 * pitch, 204 * pitch, 0.334, tail, lead * 0.21, lead * 0.53)
-        this.tone(bus, t, this.choir, 267 * pitch * bend, 75, light ? 0.069 : 0.118, tail + lead, lead * 0.62)
-        if (enemy) hit(0.177, 109, 0.422, lead * 0.46)
-        else ring(1203 * pitch * bend, 0.022, 0.18, lead * 0.38)
-        break
-      }
       case 'ground':
         // A slam can share a frame with a parry. Keep its debris low and brief.
         hit(0.223, 89, 0.538)
         air(803, 113, 0.344, 0.374, 0.014)
         air(1370, 516, 0.166, 0.239, 0.017, 0.078)
-        break
-      case 'impact':
-        hit(0.35, 202, 0.31)
-        air(2360, 522, 0.42, 0.138, 0.003)
-        air(782, 144, 0.36, 0.33, 0.009, 0.013)
-        ring(573 * bend, 0.102, 0.374)
-        ring(1381 * bend, 0.052, 0.256, 0.008)
         break
       case 'hurt':
         hit(0.395, 143, 0.381)

@@ -197,7 +197,7 @@ function emit(name, value) {
       endTime = battle.time
       break
     default:
-      sound.play(name)
+      sound.play(name, battle, world.rig.yaw)
       if (name === 'stagger') note('Vael staggered · Strike now!', 1.65)
       if (name === 'parry') note('Perfect parry · Counter!', 0.55)
       if (name === 'impact' && battle.p.riposte) note('Riposte', 0.74)
@@ -586,6 +586,7 @@ function frame(now) {
     readMovement()
     battle.tick(dt / steps, input)
   }
+  sound.syncSwings(battle)
   world.adapt(elapsed)
   hud(world.draw(dt, battle))
   if (battle.end && battle.time - endTime > 2.36) results()
