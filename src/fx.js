@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { contactPoint, playerStrike } from './strikes.js'
 
 const glow = {
   transparent: true,
@@ -52,9 +53,10 @@ function bladeTrail(scene, actor, tint, lifetime) {
       .addScaledVector(a, -bend * u)
       .addScaledVector(d, -bend * f)
   }
-  return (t, active) => {
+  return (t, active, gain = 1) => {
     if (t < 0) for (const row of rows) row.t = -1
     if (active && rows[0].t !== t) {
+      mesh.material.opacity = gain
       const row = rows.pop()
       actor.base.getWorldPosition(row.base)
       actor.tip.getWorldPosition(row.tip)
@@ -165,6 +167,7 @@ function novaRing(scene, clouds) {
 
 // World-space streaks and luminous heads share a fixed pool, even in combos.
 function sparks(scene) {
+  const point = new THREE.Vector3()
   const pool = Array.from({ length: 180 }, () => ({
     position: new THREE.Vector3(),
     velocity: new THREE.Vector3(),
@@ -186,28 +189,29 @@ function sparks(scene) {
     hurt: 0xff4725,
     heal: 0xffdf74,
     block: 0xffb451,
-    parry: 0xfff5c6,
+    parry: 0xb9e4ff,
     ground: 0xff702d,
     nova: 0xff5723,
     stagger: 0xffbe52,
     break: 0xffab3d,
   }
-  function burst(name, { p, b }) {
+  function burst(name, { p, b }, intercept) {
     if (!Object.hasOwn(colors, name)) return
     const heal = name === 'heal',
       floor = name === 'ground' || name === 'nova'
-    const enemy = floor || name === 'impact' || name === 'stagger'
-    const source = enemy ? b : p
-    const distance = name === 'ground' ? 4.7 : floor || heal ? 0 : enemy ? 1 : 0.45
-    const x = source.x - Math.sin(source.yaw) * distance
-    const z = source.z - Math.cos(source.yaw) * distance
-    const count = name === 'parry' || floor ? 72 : heal ? 51 : 33
+    if (intercept) point.copy(intercept)
+    else contactPoint(name, p, b, point)
+    const { x, z } = point
+    const parry = name === 'parry'
+    const count = parry || floor ? 64 : heal ? 51 : 30
     for (let i = 0; i < count; i++) {
       const s = pool[cursor++ % pool.length]
-      const angle = Math.random() * 2 * Math.PI
+      const angle = parry
+        ? (i % 2) * Math.PI - p.yaw + (Math.random() - 0.5) * 1.27
+        : Math.random() * 2 * Math.PI
       const speed = heal ? 0.42 : (2 + Math.random() * 6) * (floor ? 1.38 : 1)
       const radius = heal ? 0.42 : 0.12
-      const y = floor ? 0.13 : heal ? Math.random() : enemy ? 1.62 : 1.27
+      const y = heal ? Math.random() : point.y
       s.position.set(x + Math.cos(angle) * radius, y, z + Math.sin(angle) * radius)
       s.velocity.set(
         Math.cos(angle) * speed,
@@ -215,7 +219,7 @@ function sparks(scene) {
         Math.sin(angle) * speed,
       )
       s.color.setHex(i % 5 ? colors[name] : 0xfff6d7)
-      s.life = s.duration = (heal ? 0.85 : 0.22) + Math.random() * 0.34
+      s.life = s.duration = (heal ? 0.85 : parry ? 0.12 : 0.22) + Math.random() * (parry ? 0.22 : 0.34)
       s.gravity = heal ? 0 : 13
     }
   }
@@ -288,14 +292,14 @@ function floorDust(scene, clouds) {
   scene.add(mesh)
   function burst(name, { p, b }) {
     const step = name === 'step',
-      dodge = name === 'dodge',
+      dodge = name === 'dodge' || name === 'land',
       slam = name === 'ground'
     if (!step && !dodge && !slam && name !== 'nova') return
     if (step && p.speed < 0.31) return
     const actor = step || dodge ? p : b
-    const size = step ? 0.21 + 0.31 * p.speed : dodge ? 0.77 : 1.36
+    const size = step ? 0.21 + 0.31 * p.speed : dodge ? (name === 'land' ? 0.78 : 0.51) : 1.36
     const foot = step ? (Math.floor(p.gait / Math.PI) % 2 ? -0.17 : 0.17) : 0
-    const distance = slam ? 4.8 : 0
+    const distance = slam ? 5.04 : 0
     const x = actor.x + Math.cos(actor.yaw) * foot - Math.sin(actor.yaw) * distance
     const z = actor.z - Math.sin(actor.yaw) * foot - Math.cos(actor.yaw) * distance
     const n = step ? 3 : dodge ? 6 : 18
@@ -328,30 +332,83 @@ function floorDust(scene, clouds) {
   return { burst, tick }
 }
 
+// A brief glint at the crossing point is readable behind both the player
+// and Vael. A small additive sprite needs no full-screen bloom pass.
+function deflection(scene) {
+  const size = 96,
+    pixels = new Uint8Array(size * size * 4)
+  for (let j = 0; j < size; j++)
+    for (let i = 0; i < size; i++) {
+      const x = (2 * (i + 0.5)) / size - 1,
+        y = (2 * (j + 0.5)) / size - 1
+      const r = Math.hypot(x, y),
+        fade = Math.max(0, 1 - r)
+      const shine = Math.exp(-Math.abs(y) * 64) + 0.65 * Math.exp(-Math.abs(x) * 96)
+      const alpha = Math.min(1, fade * (shine + 1.8 * Math.exp(-r * 10)))
+      pixels.set([203, 235, 255, 255 * alpha], 4 * (j * size + i))
+    }
+  const map = new THREE.DataTexture(pixels, size, size)
+  map.magFilter = map.minFilter = THREE.LinearFilter
+  map.needsUpdate = true
+  const glint = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map,
+      depthWrite: false,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    }),
+  )
+  glint.visible = false
+  scene.add(glint)
+  let age = 1
+  function burst(intercept) {
+    glint.position.copy(intercept)
+    age = 0
+    glint.visible = true
+  }
+  function tick(dt) {
+    if (!glint.visible) return
+    age += dt
+    const f = Math.min(1, age / 0.215)
+    glint.material.rotation = 0.32 - f * 0.51
+    glint.material.opacity = (1 - f) ** 2
+    glint.scale.set(1.38 + 2.5 * f, 1.04 + f, 1)
+    glint.visible = f < 1
+  }
+  return { burst, tick }
+}
+
 export function createFX(scene, knight, warden, clouds) {
-  const hero = bladeTrail(scene, knight, 0xffe5a8, 0.123)
-  const boss = bladeTrail(scene, warden, 0xff6728, 0.189)
+  const hero = bladeTrail(scene, knight, 0xffe5a8, 0.103)
+  const boss = bladeTrail(scene, warden, 0xff6728, 0.157)
+  const clash = deflection(scene)
   const ring = novaRing(scene, clouds)
   const fire = sparks(scene),
     dust = floorDust(scene, clouds)
-  function burst(name, battle) {
-    fire.burst(name, battle)
+  function burst(name, battle, intercept) {
+    if (name === 'parry') clash.burst(intercept)
+    fire.burst(name, battle, intercept)
     dust.burst(name, battle)
   }
   function tick(dt) {
+    clash.tick(dt)
     fire.tick(dt)
     dust.tick(dt)
   }
-  function update(time, dt, { p, b, wave, time: t }) {
-    const contact = p.action === 'heavy' ? 0.57 : 0.44
-    hero(t, (p.action === 'attack' || p.action === 'heavy') && Math.abs(p.progress - contact) <= 0.185)
+  function update(dt, { p, b, wave, time: t }) {
+    const swing = playerStrike(p)
+    const parry = t - p.parryAt
+    const deflect = !swing && p.action !== 'dodge' && parry >= 0 && parry < 0.152
+    const attack = swing && p.progress >= swing.trailIn && p.progress <= swing.trailOut
+    hero(t, attack || deflect, deflect ? 0.57 : p.riposte ? 0.8 : 1)
     boss(
       t,
       (b.action === 'sweep' || b.action === 'slam' || b.action === 'thrust') &&
         b.progress > 0.428 &&
         b.progress < 0.71,
     )
-    ring(time, wave)
+    ring(t, wave)
     tick(dt)
   }
   function reset() {

@@ -1,23 +1,43 @@
 // Simulation lives outside the renderer so timing is consistent at 30 and 60 fps.
-import { SPRINT, aim, angle, bound, clamp, ease, move, steer, syncStride } from './motion.js'
+import { SPRINT, aim, bound, clamp, ease, move, steer, syncStride } from './motion.js'
+import { attacks, intersects, playerStrike, rollDistance, strikeDistance } from './strikes.js'
 export { aim, clamp } from './motion.js'
 
 export const BOSS_HP = 1450
 export const ARENA = 18.45
 const heroTime = { attack: 0.55, heavy: 0.98, heal: 1.08, dodge: 0.61, hurt: 0.43, death: 1.65 }
 const costs = { attack: 14, heavy: 27, dodge: 19, heal: 0 }
-const attacks = {
-  sweep: { duration: 1.78, reach: 4.8, arc: 1.88, damage: 24, step: 0.7 },
-  slam: { duration: 2.12, reach: 5.2, arc: 0.58, damage: 35, step: 1.15 },
-  thrust: { duration: 1.62, reach: 6, arc: 0.43, damage: 27, step: 1.5 },
-  nova: { duration: 2.5, reach: 0, arc: Math.PI, damage: 32, step: 0 },
-}
+const buffer = { attack: 0.255, heavy: 0.255, dodge: 0.29, heal: 0.21, guard: 0.165 }
+const parryWindow = 0.235
 const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
 const advance = (a, d) => {
   a.x -= Math.sin(a.yaw) * d
   a.z -= Math.cos(a.yaw) * d
 }
 const free = (s) => ['idle', 'walk', 'run', 'guard'].includes(s)
+// Recovery gates are measured on the outgoing animation. A committed
+// strike has to pass contact before a defensive action can take over.
+function canTransition(p, next) {
+  if (free(p.action)) return true
+  const t = p.progress
+  const light = p.action === 'attack'
+  if (light || p.action === 'heavy') {
+    if (next === 'dodge') return t >= (light ? 0.56 : 0.67)
+    if (next === 'guard') return t >= (light ? 0.56 : 0.695)
+    if (next === 'attack') return t >= (light && p.combo < 2 ? 0.73 : 0.86)
+    if (light && next === 'heavy') return t >= 0.79
+  }
+  if (p.action === 'dodge') {
+    if (next === 'guard') return t >= 0.8
+    if (next === 'attack' || next === 'heavy') return t >= 0.84
+    if (next === 'dodge') return t >= 0.92
+  }
+  if (next === 'guard' || next === 'dodge') {
+    if (p.action === 'heal') return t >= 0.73
+    if (p.action === 'hurt') return t >= 0.74
+  }
+  return false
+}
 const actor = (z, yaw, hp) => ({
   x: 0,
   z,
@@ -47,6 +67,9 @@ export class Battle {
       flasks: 3,
       combo: 0,
       guard: 0,
+      guardAt: -10,
+      riposte: false,
+      impactAt: -10,
       blockAt: -10,
       parryAt: -10,
       gait: 0,
@@ -56,11 +79,12 @@ export class Battle {
       rollForward: 1,
       rollRight: 0,
       rollYaw: 0,
+      rollMomentum: 0,
       exhausted: false,
       pushX: 0,
       pushZ: 0,
     }
-    this.b = { ...actor(-7, Math.PI, BOSS_HP), enraged: false, poise: 0 }
+    this.b = { ...actor(-7, Math.PI, BOSS_HP), enraged: false, poise: 0, parryAt: -10, blockAt: -10 }
     this.awake = false
     this.time = 0
     this.elapsed = 0
@@ -68,6 +92,9 @@ export class Battle {
     this.lock = true
     this.freeze = this.regenDelay = this.rest = this.comboTimer = 0
     this.pending = null
+    this.guardDown = false
+    this.parryUntil = -1
+    this.counterUntil = -1
     this.wave = null
     this.round = 0
     this.parries = 0
@@ -78,10 +105,21 @@ export class Battle {
     if (action === 'lock') {
       this.lock = !this.lock
       this.emit('message', this.lock ? 'Target terkunci' : 'Kamera bebas')
-    } else if (action in costs) {
+    } else if (Object.hasOwn(buffer, action)) {
+      if (action === 'guard') this.guardDown = true
       if (this.pending?.action === 'dodge' && action !== 'dodge') return
-      this.pending = { action, direction, until: this.time + (action === 'dodge' ? 0.29 : 0.24) }
+      // A neutral back roll is also a direction. A late stick movement
+      // after the button was pressed must not turn it into a forward roll.
+      if (action === 'dodge' && direction === undefined) {
+        direction = (this.lock ? aim(this.p, this.b) : this.p.yaw) + Math.PI
+      }
+      this.pending = { action, direction, until: this.time + buffer[action] }
     }
+  }
+  clearInput() {
+    this.pending = null
+    this.guardDown = false
+    this.parryUntil = -1
   }
   spend(amount) {
     this.p.stamina = Math.max(0, this.p.stamina - amount)
@@ -97,19 +135,27 @@ export class Battle {
       this.emit('message', p.flasks ? 'Nyawa penuh' : 'Ramuan habis')
       return
     }
+    this.parryUntil = -1
+    p.guard = 0
+    p.riposte = action === 'attack' && this.time <= this.counterUntil
+    this.counterUntil = -1
     if (action === 'dodge') {
-      p.rollYaw = direction ?? (this.lock ? aim(p, b) : p.yaw) + Math.PI
+      p.rollYaw = direction
       p.rollForward = Math.cos(p.rollYaw - p.yaw)
       p.rollRight = -Math.sin(p.rollYaw - p.yaw)
+      const approach = -p.vx * Math.sin(p.rollYaw) - p.vz * Math.cos(p.rollYaw)
+      p.rollMomentum = 0.88 * clamp(approach / SPRINT, 0, 1)
       p.vx = p.vz = 0
-    } else {
+    } else if (action !== 'heal') {
+      p.impactAt = -10
       p.attackYaw = this.lock ? aim(p, b) : (direction ?? p.yaw)
     }
     if (action === 'attack') {
       p.combo = this.comboTimer > 0 ? (p.combo + 1) % 3 : 0
       this.comboTimer = 0.98
     } else this.comboTimer = 0
-    act(p, action, heroTime[action] + (action === 'attack' && p.combo === 2 ? 0.12 : 0))
+    const duration = p.riposte ? 0.51 : heroTime[action] + (action === 'attack' && p.combo === 2 ? 0.12 : 0)
+    act(p, action, duration)
     if (costs[action]) this.spend(costs[action])
     if (action === 'dodge') this.emit('dodge')
   }
@@ -122,26 +168,26 @@ export class Battle {
     const distance = dist(p, b)
     this.comboTimer -= dt
     this.regenDelay -= dt
-    p.guard = input.guard ? p.guard + dt : 0
     if (!free(p.action) && p.progress >= 1) act(p, 'idle')
+    // Capture a quick tap between renders as well as a held gamepad button.
+    // The parry timer starts when the arms can actually move into guard.
     if (this.pending?.until < this.time) this.pending = null
-
-    // Let the player buffer a follow-up without losing control to an old click.
     const queued = this.pending?.action
-    const light = p.action === 'attack'
-    const striking = light || p.action === 'heavy'
-    if (striking && input.guard && !queued && p.progress > (light ? 0.69 : 0.78)) act(p, 'idle')
-    const evade =
-      queued === 'dodge' &&
-      ((striking && p.progress >= (light ? 0.55 : 0.67)) ||
-        (p.action === 'heal' && p.progress > 0.71) ||
-        (p.action === 'hurt' && p.progress > 0.73))
-    const chain = queued === 'attack' && light && p.combo < 2 && p.progress >= 0.83
-    if (queued && (free(p.action) || evade || chain)) {
+    const deflecting = this.time - p.parryAt < 0.068 && (queued === 'attack' || queued === 'heavy')
+    if (queued && !deflecting && canTransition(p, queued)) {
       const yawAtPress = this.pending.direction ?? (moving ? yaw : undefined)
       this.pending = null
-      this.activate(queued, yawAtPress)
+      if (queued === 'guard') {
+        if (p.stamina > 0 && this.time - p.guardAt >= 0.34) {
+          p.guardAt = this.time
+          this.parryUntil = this.time + parryWindow
+          this.comboTimer = 0
+        }
+      } else this.activate(queued, yawAtPress)
     }
+    const guarding = p.stamina > 0 && (input.guard || this.time < this.parryUntil)
+    if (guarding && !this.pending && !free(p.action) && canTransition(p, 'guard')) act(p, 'idle')
+    p.guard = guarding && free(p.action) ? p.guard + dt : 0
 
     const prev = p.progress
     p.progress = clamp(prev + dt / p.duration, 0, 1)
@@ -150,7 +196,6 @@ export class Battle {
     if (free(p.action)) {
       if (!input.sprint || p.stamina >= 32) p.exhausted = false
       if (p.stamina <= 1) p.exhausted = true
-      const guarding = input.guard && p.stamina > 0
       const running = moving && input.sprint && !guarding && !p.exhausted
       p.action = guarding ? 'guard' : moving ? (running ? 'run' : 'walk') : 'idle'
       if (guarding || (this.lock && !running)) steer(p, target, dt)
@@ -159,13 +204,12 @@ export class Battle {
       if (running && this.awake) this.spend(dt * 9)
       if (this.regenDelay <= 0) p.stamina = Math.min(100, p.stamina + dt * (guarding ? 12 : 29))
     } else if (p.action === 'dodge') {
-      // The direction is sampled once. Camera follow cannot bend the roll.
-      const arc = (u) => 0.17 * u + 0.83 * ease(u, 0, 0.91)
-      const travel = 4.45 * (arc(t) - arc(prev))
+      const travel = rollDistance(t, p.rollMomentum) - rollDistance(prev, p.rollMomentum)
       p.x -= Math.sin(p.rollYaw) * travel
       p.z -= Math.cos(p.rollYaw) * travel
-      if (t > 0.84 && this.lock) steer(p, target, dt, 14, 8)
-      speed = 3.7 * ease(t, 0.83, 1)
+      if (prev < 0.66 && t >= 0.66) this.emit('land')
+      if (t > 0.76 && this.lock) steer(p, target, dt, 14 * ease(t, 0.76, 0.94), 8)
+      speed = 4.85 * ease(t, 0.73, 0.99)
     } else if (p.action === 'heal') {
       if (this.lock) steer(p, target, dt, 14)
       speed = 1.65
@@ -177,18 +221,18 @@ export class Battle {
       }
     } else if (p.action === 'attack' || p.action === 'heavy') {
       const heavy = p.action === 'heavy'
-      const contact = heavy ? 0.57 : 0.44
-      if (t < contact - 0.06) steer(p, this.lock ? target : p.attackYaw, dt, 28, 19)
-      if (t >= contact - 0.18 && prev < contact - 0.18) this.emit(heavy ? 'heavy' : 'swing')
-      const lunge =
-        (heavy ? 1.35 : 0.76) * (ease(t, 0.09, contact + 0.055) - ease(prev, 0.09, contact + 0.055))
+      const swing = playerStrike(p)
+      const { contact, trailIn } = swing
+      const tracking = 1 - ease(t, trailIn - 0.08, contact - 0.055)
+      if (tracking > 0) steer(p, this.lock ? target : p.attackYaw, dt, 28 * tracking, 19 * tracking)
+      if (t >= trailIn && prev < trailIn) this.emit(heavy ? 'heavy' : 'swing')
+      const lunge = strikeDistance(t, swing) - strikeDistance(prev, swing)
       const approach = Math.cos(target - p.yaw)
       advance(p, approach > 0.5 ? Math.min(lunge, Math.max(0, distance - 1.83)) : lunge)
       speed = 4.3 * ease(t, contact + 0.12, 1)
-      if (!p.hit && t >= contact) {
-        p.hit = true
-        if (dist(p, b) < (heavy ? 3.95 : 3.5) && Math.abs(angle(aim(p, b) - p.yaw)) < 1.52)
-          this.strike(heavy ? 157 : [78, 84, 108][p.combo], heavy ? 44 : 17)
+      if (intersects(p, b, swing)) {
+        p.impactAt = this.time
+        this.strike(swing.damage, heavy ? 44 : p.riposte ? 32 : 17)
       }
     } else if (p.action === 'hurt') {
       if (this.lock) steer(p, target, dt, 15)
@@ -238,14 +282,15 @@ export class Battle {
     p.pushX = distance * Math.sin(away)
     p.pushZ = distance * Math.cos(away)
   }
-  strike(amount, poise) {
+  strike(amount, poise, parried = false) {
     const { b } = this
     const bonus = b.action === 'stagger'
     b.hp = Math.max(0, b.hp - Math.round(amount * (bonus ? 1.35 : 1)))
     this.totalHits++
     b.flash = 1
-    this.emit('impact', amount)
-    this.freeze = 0.048
+    // A deflection is one clash, not a clash followed by a second sword hit.
+    if (!parried) this.emit('impact', amount)
+    this.freeze = parried ? 0.056 : this.p.action === 'heavy' ? 0.049 : 0.032
     if (!b.hp) {
       this.finish('victory')
       return
@@ -263,21 +308,23 @@ export class Battle {
     const { p, b } = this
     if (this.end || (p.action === 'dodge' && p.progress >= 0.055 && p.progress < 0.77)) return
     if (p.action === 'guard' && !nova) {
-      if (p.guard <= 0.235) {
+      if (this.time < this.parryUntil) {
         this.parries++
-        p.parryAt = this.time
+        this.parryUntil = -1
+        this.counterUntil = this.time + 0.55
+        this.comboTimer = 0
+        p.parryAt = b.parryAt = this.time
         this.emit('parry')
-        this.strike(45, 58)
+        this.strike(45, 58, true)
         if (b.action !== 'stagger' && !this.end) {
           act(b, 'idle')
           this.rest = 0.96
         }
-        this.freeze = 0.095
         return
       }
       if (p.stamina >= 23) {
         this.spend(23)
-        p.blockAt = this.time
+        p.blockAt = b.blockAt = this.time
         this.emit('block')
         this.repel(0.52)
         return
@@ -286,7 +333,10 @@ export class Battle {
     }
     p.hp = Math.max(0, p.hp - Math.round(damage * (b.enraged ? 1.12 : 1)))
     p.flash = 1
-    this.freeze = 0.07
+    this.freeze = 0.052
+    this.parryUntil = -1
+    this.counterUntil = -1
+    this.comboTimer = 0
     this.pending = null
     this.repel(0.69)
     this.emit('hurt')
@@ -326,15 +376,14 @@ export class Battle {
         const travel = swing.step * (ease(t, 0.27, 0.59) - ease(old, 0.27, 0.59))
         if (travel > 0 && distance > 2.15) advance(b, Math.min(travel, distance - 2.15))
         if (t >= 0.45 && old < 0.45 && swing.step) this.emit('enemySwing')
-        if (!b.hit && t >= (b.action === 'nova' ? 0.66 : 0.58)) {
-          b.hit = true
-          if (b.action === 'nova') {
+        if (!b.hit) {
+          if (b.action === 'nova' && t >= swing.contact) {
+            b.hit = true
             this.wave = { x: b.x, z: b.z, r: 0, hit: false }
             this.emit('nova')
-          } else {
-            if (b.action === 'slam') this.emit('ground')
-            if (dist(p, b) < swing.reach && Math.abs(angle(aim(b, p) - b.yaw)) < swing.arc)
-              this.receive(swing.damage)
+          } else if (b.action !== 'nova') {
+            if (intersects(b, p, swing)) this.receive(swing.damage)
+            if (b.action === 'slam' && b.hit && p.blockAt !== this.time) this.emit('ground')
           }
         }
       } else if (b.action === 'awaken') steer(b, aim(b, p), dt, 5)
@@ -375,9 +424,14 @@ export class Battle {
     this.emit(end)
   }
   tick(dt, input) {
+    // Even a single gamepad sample during hit-stop must reach the buffer.
+    if (input.guard && !this.guardDown) this.request('guard')
+    this.guardDown = !!input.guard
     if (this.freeze > 0) {
-      this.freeze -= dt
-      return
+      const held = Math.min(dt, this.freeze)
+      this.freeze -= held
+      dt -= held
+      if (dt < 1e-8) return
     }
     this.time += dt
     const { p, b } = this
@@ -399,8 +453,15 @@ export class Battle {
     const gap = dist(p, b)
     if (gap < 1.68) {
       // Preserve sideways velocity without shoving Vael across the arena.
-      const dir = aim(p, b),
-        x = Math.sin(dir),
+      let dir = aim(p, b)
+      // Carry part of a glancing roll along the contact surface. Preserve
+      // the chosen side and avoid the camera flip of passing through Vael.
+      if (p.action === 'dodge') {
+        const side = Math.sin(dir - p.rollYaw)
+        const slide = clamp(side * 2.2, -1, 1) * (1 - Math.abs(side))
+        dir += (slide * (1.68 - gap)) / 1.68
+      }
+      const x = Math.sin(dir),
         z = Math.cos(dir)
       p.x = b.x + 1.68 * x
       p.z = b.z + 1.68 * z
@@ -409,7 +470,7 @@ export class Battle {
       p.vz -= into * z
     }
     bound(p, ARENA)
-    const stride = free(p.action) || p.action === 'heal' || (p.progress > 0.76 && p.action !== 'dodge')
+    const stride = free(p.action) || p.action === 'heal' || p.progress > (p.action === 'dodge' ? 0.81 : 0.76)
     syncStride(p, stride ? p.x - oldX : 0, stride ? p.z - oldZ : 0, oldYaw, dt, this.emit)
   }
 }

@@ -17,7 +17,14 @@ const cooldown = {
   hover: 0.076,
   choose: 0.081,
   start: 1,
+  swing: 0.16,
+  heavy: 0.28,
   enemySwing: 0.27,
+  dodge: 0.28,
+  land: 0.22,
+  parry: 0.17,
+  block: 0.14,
+  ground: 0.26,
   nova: 0.62,
   roar: 1,
   heal: 0.5,
@@ -79,7 +86,11 @@ export class Sound {
     echo.type = 'lowpass'
     echo.frequency.value = 1970
     this.musicBus.connect(echo)
-    this.effects.connect(echo)
+    // Leave the score spacious without repeating every footfall and clash.
+    const room = c.createGain()
+    room.gain.value = 0.46
+    this.effects.connect(room)
+    room.connect(echo)
     for (const side of [-1, 1]) {
       const delay = c.createDelay(0.42)
       delay.delayTime.value = side < 0 ? 0.194 : 0.283
@@ -224,7 +235,9 @@ export class Sound {
       if (src !== out) out.disconnect()
       envelope.disconnect()
     }
-    src.start(t)
+    // Offset each burst so overlapping swishes do not play identical noise.
+    if (src.buffer) src.start(t, Math.random() * src.buffer.duration)
+    else src.start(t)
     src.stop(t + duration + 0.01)
   }
 
@@ -262,7 +275,8 @@ export class Sound {
     this.last.set(name, t)
     const bus = this.effects
     const bend = 0.93 + Math.random() * 0.14
-    const hit = (gain, pitch = 135, len = 0.32) => this.tone(bus, t, 'sine', pitch * bend, 34, gain, len)
+    const hit = (gain, pitch = 135, len = 0.32, offset = 0) =>
+      this.tone(bus, t + offset, 'sine', pitch * bend, 34, gain, len)
     const ring = (f, gain, len, offset = 0) => this.tone(bus, t + offset, 'sine', f * 1.002, f, gain, len)
     const air = (f, end, gain, len, attack = 0.006, offset = 0) =>
       this.wind(bus, t + offset, f * bend, end, gain, len, attack)
@@ -283,52 +297,82 @@ export class Sound {
         ring(440, 0.101, 2.5, 0.16)
         break
       case 'step':
-        hit(0.127, 116, 0.163)
-        air(680, 173, 0.243, 0.22)
-        air(3380, 1272, 0.079, 0.17, 0.007, 0.039)
+        hit(0.112, 131, 0.185)
+        air(833, 175, 0.214, 0.239, 0.004)
+        air(2400, 738, 0.084, 0.153, 0.012, 0.034 * bend)
+        ring(1137 * bend, 0.017, 0.137, 0.057 * bend)
         break
       case 'swing':
       case 'heavy':
       case 'enemySwing': {
         const light = name === 'swing'
-        const speed = light ? 0.27 : 0.471
-        air(light ? 498 : 218, light ? 3960 : 1430, 0.454, speed, speed * 0.326)
-        air(1863, 197, 0.332, speed, 0.02, speed * 0.35)
-        this.tone(bus, t, this.bow, light ? 287 : 152, 56, light ? 0.124 : 0.24, speed, speed * 0.314)
-        if (name === 'enemySwing') hit(0.327, 81, 0.67)
+        const enemy = name === 'enemySwing'
+        // Swings are cued ahead of contact. Crest slightly early so the hit
+        // transient remains audible, with a longer wake for the larger blade.
+        const lead = light ? 0.095 : enemy ? 0.212 : 0.171
+        const tail = light ? 0.212 : enemy ? 0.341 : 0.276
+        const pitch = light ? 1 : enemy ? 0.54 : 0.72
+        air(424 * pitch, 2360 * pitch, 0.342, lead + 0.091, lead * 0.59)
+        air(1880 * pitch, 204 * pitch, 0.334, tail, lead * 0.21, lead * 0.53)
+        this.tone(bus, t, this.choir, 267 * pitch * bend, 75, light ? 0.069 : 0.118, tail + lead, lead * 0.62)
+        if (enemy) hit(0.177, 109, 0.422, lead * 0.46)
+        else ring(1203 * pitch * bend, 0.022, 0.18, lead * 0.38)
         break
       }
+      case 'ground':
+        // A slam can share a frame with a parry. Keep its debris low and brief.
+        hit(0.223, 89, 0.538)
+        air(803, 113, 0.344, 0.374, 0.014)
+        air(1370, 516, 0.166, 0.239, 0.017, 0.078)
+        break
       case 'impact':
+        hit(0.35, 202, 0.31)
+        air(2360, 522, 0.42, 0.138, 0.003)
+        air(782, 144, 0.36, 0.33, 0.009, 0.013)
+        ring(573 * bend, 0.102, 0.374)
+        ring(1381 * bend, 0.052, 0.256, 0.008)
+        break
       case 'hurt':
-        hit(0.601, name === 'hurt' ? 154 : 227, 0.462)
-        air(1595, 266, 0.817, 0.372)
-        air(5106, 736, 0.341, 0.163)
-        if (name === 'hurt') this.tone(bus, t, this.bow, 163, 52, 0.339, 0.496, 0.036)
-        else ring(966 * bend, 0.125, 0.329)
+        hit(0.395, 143, 0.381)
+        air(1230, 215, 0.511, 0.33, 0.004)
+        air(2570, 563, 0.18, 0.177, 0.008)
+        this.tone(bus, t, this.bow, 158 * bend, 60, 0.192, 0.436, 0.038)
         break
       case 'parry':
-      case 'block':
-      case 'break': {
-        const strength = name === 'parry' ? 1 : 0.53
-        hit(0.45, 209, 0.479)
-        air(4608, 508, 0.733, 0.47)
-        ring(764 * bend, 0.282 * strength, 1.24 * strength)
-        ring(1859 * bend, 0.16 * strength, 0.832 * strength)
-        ring(2628 * bend, 0.071 * strength, 0.96 * strength)
-        if (name === 'break') {
-          air(1701, 4502, 0.245, 0.411, 0.035, 0.123)
-          ring(1356, 0.123, 0.37, 0.18)
-          ring(3143, 0.057, 0.32, 0.217)
-        }
+        // Long, inharmonic steel resonance marks a clean deflection. The
+        // higher modes die first, leaving the lower pitch through hit-stop.
+        hit(0.252, 188, 0.29)
+        air(2970, 719, 0.401, 0.222, 0.003)
+        ring(822 * bend, 0.169, 1.07)
+        ring(1427 * bend, 0.085, 0.701, 0.004)
+        ring(2231 * bend, 0.042, 0.387, 0.011)
         break
-      }
+      case 'block':
+        hit(0.303, 143, 0.302)
+        air(1350, 267, 0.384, 0.239, 0.003)
+        ring(382 * bend, 0.093, 0.294)
+        ring(938 * bend, 0.043, 0.219, 0.012)
+        break
+      case 'break':
+        // Hurt already supplies the primary impact on guard failure.
+        air(2050, 422, 0.23, 0.336, 0.022, 0.035)
+        ring(1011 * bend, 0.067, 0.312, 0.067)
+        ring(615 * bend, 0.066, 0.386, 0.138)
+        break
       case 'heal':
         air(585, 2317, 0.174, 1.2, 0.261)
         for (const [i, n] of [62, 69, 74, 77].entries()) ring(hz(n), 0.109, 1.34, i * 0.112)
         break
       case 'dodge':
-        air(244, 1159, 0.483, 0.408, 0.107)
-        air(827, 146, 0.459, 0.436, 0.071, 0.175)
+        // Push off and cloth across stone. Contact is timed by the roll.
+        air(1730, 482, 0.224, 0.201, 0.006)
+        air(308, 1260, 0.349, 0.388, 0.116)
+        air(921, 181, 0.276, 0.336, 0.039, 0.183)
+        break
+      case 'land':
+        hit(0.149, 124, 0.238)
+        air(882, 263, 0.208, 0.224, 0.006)
+        air(1960, 569, 0.09, 0.165, 0.009, 0.033)
         break
       case 'nova':
         hit(0.627, 124, 1.61)

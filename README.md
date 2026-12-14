@@ -24,7 +24,9 @@ Pilih **Mulai Perjalanan** lalu dekati Vael. Bar merah menunjukkan nyawa, bar hi
 | Jeda | Esc | Ikon jeda |
 
 - Lepas tombol serang dan istirahat sejenak untuk mengisi stamina. Tanpa arah gerak, berguling akan membawa karakter menjauh dari Vael.
-- Tekan tangkis sesaat sebelum tebasan mendarat. Saat gelombang api mendekat, bergulinglah melewatinya.
+- Ketuk **F**, tombol perisai, atau **LB** sesaat sebelum serangan mengenai karakter. Tahan untuk memblokir dengan stamina. Waktu tangkisan mengikuti posisi tebasan Vael, sehingga sisi tempat kamu berdiri ikut menentukan kapan harus menangkis.
+- Setelah tangkisan sempurna, tekan serangan ringan dalam **0,55 detik** untuk membalas dengan tusukan. Lanjutkan dengan serangan ringan lagi untuk menyambung kombo.
+- Kamu bisa menekan hindar atau tangkis saat tebasan hampir selesai. Saat berguling, siapkan serangan menjelang kaki mendarat agar langsung menyambung. Arah guling mengikuti arah saat tombol ditekan. Hindari gelombang api dengan berguling melewatinya.
 - Setiap percobaan memberi tiga ramuan. Pengaturan dan rekor waktu tercepat disimpan di browser jika penyimpanan lokal tersedia.
 - Saat target terkunci, A dan D mengitari Vael. Pilih arah saat menekan Spasi untuk berguling ke samping atau mundur tanpa berbalik. Geser layar untuk melepas kunci dan putar kamera, lalu tekan Q untuk mengunci kembali. Kecepatan kamera bebas dapat diatur di Pengaturan.
 - Pada layar sentuh, mulai geser di sisi kiri layar untuk memunculkan stik di bawah jari. Geser sedikit untuk berjalan pelan.

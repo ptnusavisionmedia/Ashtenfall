@@ -1,19 +1,20 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Vector3 } from 'three'
+import { Line3, Vector3 } from 'three'
 import { createKnight } from '../src/knight.js'
 import { createWarden } from '../src/warden.js'
+import { attacks, playerStrike } from '../src/strikes.js'
 
 // Exercise the actual articulated meshes. Textures do not affect joint positions.
 const knight = createKnight({ grain: null, mantle: null })
 const warden = createWarden()
 
-function toContact(actor, action, combo, duration, contact, fps) {
+function toContact(actor, action, combo, duration, contact, fps, riposte = false) {
   actor.update(0, 0, { action: 'idle' })
   let previous = 0
   while (previous < contact) {
     const progress = Math.min(previous + 1 / (duration * fps), contact)
-    actor.update(progress * duration, (progress - previous) * duration, { action, progress, combo })
+    actor.update(progress * duration, (progress - previous) * duration, { action, progress, combo, riposte })
     previous = progress
   }
   return actor.tip.getWorldPosition(new Vector3())
@@ -30,6 +31,25 @@ test('all three slashes and the heavy attack cross the target on the hit frame',
   }
 })
 
+test('the rendered edge follows the same side crossings as the hit checks', () => {
+  for (const fps of [30, 60]) {
+    for (const side of [-Math.PI / 4, Math.PI / 4]) {
+      for (const combo of [0, 1, 2]) {
+        const swing = playerStrike({ action: 'attack', combo })
+        const t = swing.contact + swing.slope * side
+        const tip = toContact(knight, 'attack', combo, combo === 2 ? 0.67 : 0.55, t, fps)
+        assert.ok(Math.abs(Math.atan2(-tip.x, -tip.z) - side) < 0.06)
+      }
+      const sweep = attacks.sweep
+      const t = sweep.contact + sweep.slope * side
+      const tip = toContact(warden, 'sweep', 0, sweep.duration, t, fps)
+      assert.ok(Math.abs(Math.atan2(-tip.x, -tip.z) - side) < 0.06)
+    }
+    const thrust = toContact(knight, 'attack', 0, 0.51, 0.44, fps, true)
+    assert.ok(Math.abs(thrust.x) < 0.18 && thrust.z < -2.55 && thrust.y > 1 && thrust.y < 1.9)
+  }
+})
+
 test('Vael reaches the attack lane and the slam lands on the floor', () => {
   for (const fps of [30, 60]) {
     const sweep = toContact(warden, 'sweep', 0, 1.78, 0.58, fps)
@@ -38,6 +58,33 @@ test('Vael reaches the attack lane and the slam lands on the floor', () => {
     assert.ok(Math.abs(sweep.x) < 0.15 && sweep.z < -4.45 && sweep.y > 0.5 && sweep.y < 1.5)
     assert.ok(Math.abs(thrust.x) < 0.15 && thrust.z < -5.6 && thrust.y > 0.5 && thrust.y < 1.5)
     assert.ok(Math.abs(slam.x) < 0.15 && slam.z < -4.9 && Math.abs(slam.y) < 0.04)
+  }
+})
+
+test('the incoming blade meets a raised guard on the parry frame', () => {
+  const edge = new Line3()
+  const nearest = new Vector3()
+  for (const fps of [30, 60]) {
+    for (const action of ['slam', 'sweep', 'thrust']) {
+      const { duration, contact } = attacks[action]
+      const hitTime = duration * contact
+      const guard = new Vector3(0.18, 1.55, -1.85)
+      warden.update(0, 0, { action: 'idle' })
+      let time = 0
+      while (time < hitTime) {
+        const dt = Math.min(1 / fps, hitTime - time)
+        time += dt
+        const pose =
+          time >= hitTime
+            ? { action: 'idle', parryAt: hitTime }
+            : { action, duration, progress: time / duration }
+        warden.update(time, dt, pose, time >= hitTime - 0.16 ? guard : null)
+      }
+      warden.base.getWorldPosition(edge.start)
+      warden.tip.getWorldPosition(edge.end)
+      edge.closestPointToPoint(guard, true, nearest)
+      assert.ok(nearest.distanceTo(guard) < 0.1, `${action} at ${fps} fps`)
+    }
   }
 })
 

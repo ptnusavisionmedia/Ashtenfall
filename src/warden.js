@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { attacks } from './strikes.js'
 
 const { sin, cos, PI, max, min } = Math
 const V = (x, y, z) => new THREE.Vector3(x, y, z)
@@ -85,6 +86,7 @@ export function createWarden() {
     side: THREE.DoubleSide,
   })
   const furnace = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })
+  const fuller = furnace.clone()
   const cloth = new THREE.MeshStandardMaterial({
     map: patina,
     side: THREE.DoubleSide,
@@ -1331,7 +1333,7 @@ export function createWarden() {
       geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
       geometry.setIndex(idx)
       geometry.computeVertexNormals()
-      const shell = new THREE.Mesh(geometry, mat)
+      const shell = new THREE.Mesh(geometry, node === blade && mat === furnace ? fuller : mat)
       shell.castShadow = shell.receiveShadow = mat !== furnace
       node.add(shell)
     }
@@ -1553,25 +1555,32 @@ export function createWarden() {
     lastTime = 0
   let transition = 0,
     interruptedAt = -1,
-    parriedAt = -1
+    parriedAt = -10
   let lastFlash = 0,
     impactAt = -1,
     side = -1
-  function update(time, dt, state = {}) {
+  const guardPoint = V(),
+    guardGrip = V(),
+    wrist = V()
+  let bind = 0,
+    releasing = false
+  function update(time, dt, state = {}, guardTarget = null) {
     const { action = 'idle', progress: p = 0, enraged, flash = 0 } = state
     if (time < lastTime || (action === 'awaken' && lastAction !== action)) {
-      walk = wind = transition = 0
+      walk = wind = transition = bind = 0
+      releasing = false
       cycle = 0.5
       lastAction = ''
-      parriedAt = -1
+      parriedAt = -10
       lastFlash = 0
       impactAt = clothTime = -1
       side = -1
     }
-    if (lastAction && lastAction !== action) {
+    const parry = state.parryAt > parriedAt && time - state.parryAt < 0.21
+    if (lastAction && (lastAction !== action || parry)) {
       const attack = lastAction === 'sweep' || lastAction === 'slam' || lastAction === 'thrust'
-      const parry = attack && lastProgress < 0.86 && (action === 'idle' || action === 'walk')
-      if (parry || action === 'stagger' || action === 'death') {
+      const cutShort = attack && lastProgress < 0.94 && (action === 'idle' || action === 'walk')
+      if (parry || cutShort || action === 'stagger' || action === 'death') {
         previous.position.copy(body.position)
         previous.torso.copy(body.quaternion)
         previous.head.copy(mask.quaternion)
@@ -1583,8 +1592,8 @@ export function createWarden() {
           previous.feet[i].pitch = foot.rotation.x
         })
         interruptedAt = time
-        parriedAt = parry ? time : -1
-        transition = parry ? 0.32 : action === 'death' ? 0.42 : 0.31
+        if (parry) parriedAt = state.parryAt
+        transition = action === 'death' ? 0.42 : parry ? 0.256 : 0.31
       }
     }
     const blend = transition ? 1 - ease(0, transition, time - interruptedAt) : 0
@@ -1602,10 +1611,19 @@ export function createWarden() {
     // A short impulse reaches the head after the chest. During a committed
     // attack the weapon arm holds its line until contact has passed.
     const sinceHit = time - impactAt
+    const sinceParry = time - parriedAt
+    const deflect =
+      action !== 'death' && sinceParry >= 0 && sinceParry < 0.74
+        ? ease(0, 0.16, sinceParry) * (1 - ease(0.22, 0.74, sinceParry))
+        : 0
+    const kick =
+      sinceParry >= 0 && sinceParry < 0.22 && action !== 'death'
+        ? sin((PI * sinceParry) / 0.22) * Math.exp(-4 * sinceParry)
+        : 0
     const recoil = (t) => (t > 0 && t < 0.58 ? 1.73 * Math.exp(-8.7 * t) * sin(21 * t) : 0)
     const committed = action === 'slam' || action === 'thrust' || action === 'sweep'
     const weight = action === 'death' ? 0 : committed ? 1 - ease(0.31, 0.51, p) + ease(0.65, 0.84, p) : 1
-    const flinch = recoil(sinceHit) * weight
+    const flinch = recoil(sinceHit) * weight * (sinceParry < 0.25 ? 0.4 : 1)
     const speed = action === 'death' ? 0 : (state.speed ?? (action === 'walk' ? (enraged ? 1 : 0.8) : 0))
     const stride = 2.84
     walk = THREE.MathUtils.damp(walk, min(1, speed / 0.68), speed > 0 ? 15 : 11, elapsed)
@@ -1637,54 +1655,71 @@ export function createWarden() {
     elevation += 0.025 * transfer + 0.019 * sin(time * 2.1 - 0.7)
     angle -= 0.096 * cos(phase - 0.62) * walk
     if (action === 'sweep') {
-      const ready = ease(0, 0.414, p) * (1 - ease(0.718, 1, p))
+      // Load the rear foot, coil through the waist, then release the sword
+      // last. At the cut both the hilt and the point cross the target lane.
+      const load = ease(0.036, 0.384, p)
+      const unwind = ease(0.704, 1, p)
+      const ready = load * (1 - unwind)
+      const brace = ease(0, 0.321, p) * (1 - ease(0.658, 0.969, p))
       const swing = ease(0.43, 0.73, p)
-      const arc = mix(2.338, -1.514, swing)
+      const arc = mix(2.307, -2.079, swing) + 0.891 * ease(0.684, 1, swing)
       const cut = sin(swing * PI)
-      const recover = sin(PI * ease(0.718, 1, p))
-      // The hips unwind ahead of the arm, with the blade crossing centre at 58%.
-      const turn = ease(0.39, 0.701, p)
-      yaw = mix(yaw, mix(-1.17, 1.35, turn), ready)
-      tilt -= 0.122 * ready
-      x += (0.13 - 0.26 * turn) * ready
-      y -= (0.144 + 0.061 * cut) * ready
+      const recover = sin(PI * unwind)
+      const turn = ease(0.386, 0.697, p)
+      const radius = 1.461 - 0.181 * cut + 0.227 * (1 - ease(0.36, 0.55, p))
+      const follow = ease(0.582, 0.709, p) * (1 - ease(0.721, 0.865, p))
+      yaw = mix(yaw, mix(-1.105, 1.29, turn), brace) + 0.245 * follow
+      tilt -= (0.166 - 0.114 * turn) * brace
+      x += (0.146 - 0.331 * turn) * brace
+      lean -= (0.127 * cut + 0.067 * turn) * brace
+      y -= (0.123 + 0.077 * cut + 0.061 * (1 - turn)) * brace
       lunge = 0.44
-      right.lerp(goal.set(sin(arc) * 1.44, 2.47 - 0.781 * cut - 0.38 * swing, -cos(arc) * 1.44), ready)
-      // Clear the cuirass and turn the edge up on the return stroke.
-      right.z -= 1.08 * recover
-      right.y += 0.392 * recover
-      left.lerp(goal.set(-1.33 + 0.72 * swing, 2.23, -1 + 2.42 * swing), ready)
-      angle = mix(angle, mix(2.36, -2.69, swing), ready)
-      elevation = mix(elevation, 0.192 - 0.373 * cut, ready) + 0.903 * recover
-      roll += 1.21 * ready
+      right.lerp(goal.set(sin(arc) * radius, 2.506 - 0.811 * cut - 0.42 * swing, -cos(arc) * radius), ready)
+      // Keep the pommel clear of the ribs on the backswing. Lift the point
+      // over the combat lane on the return to read as a recovery.
+      right.x += 0.329 * sin(PI * load)
+      right.z -= 0.983 * recover
+      right.y += 0.471 * recover
+      left.lerp(goal.set(-1.34 + 0.611 * turn, 2.21 + 0.177 * cut, -1.04 + 2.41 * turn), brace)
+      angle = mix(angle, mix(2.357, -2.439, swing) - 0.192 * ease(0.612, 0.705, p), ready)
+      elevation = mix(elevation, 0.178 - 0.354 * cut, ready) + 1.147 * recover
+      roll += (1.1 + 0.252 * swing) * ready
       charge = ready
     } else if (action === 'slam' || action === 'thrust') {
       const slam = action === 'slam'
-      const ready = ease(0, 0.403, p) * (1 - ease(0.69, 1, p))
-      const drive = ease(0.358, 0.58, p)
-      const hit = ease(0.397, 0.58, p)
-      const shock = sin(PI * ease(0.58, 0.744, p))
+      const load = ease(0.026, 0.36, p)
+      const ready = load * (1 - ease(slam ? 0.698 : 0.651, 1, p))
+      const brace = ease(0, 0.312, p) * (1 - ease(0.667, 0.967, p))
+      const drive = ease(0.347, 0.58, p)
+      const travel = THREE.MathUtils.clamp((p - 0.391) / 0.189, 0, 1)
+      const hit = slam ? travel * travel * (1.36 - 0.36 * travel) : ease(0.411, 0.58, p)
+      const shock = sin(PI * ease(0.58, 0.729, p))
+      const settle = sin(PI * ease(0.665, 0.984, p))
+      const windup = sin(PI * load)
       lunge = slam ? 0.83 : 0.96
-      x += 0.115 * sin(PI * drive) * ready
-      y -= (0.253 * drive + 0.08) * ready + 0.053 * shock
-      z = mix(0.16, slam ? -0.36 : -0.51, drive) * ready
-      lean = mix(lean, mix(slam ? 0.199 : -0.148, slam ? -0.527 : -0.351, drive), ready) - 0.061 * shock
-      yaw = mix(yaw, mix(slam ? -0.24 : -1.13, slam ? 0.418 : 0.984, drive), ready)
+      x += 0.115 * sin(PI * drive) * brace - 0.08 * windup
+      y -= (0.253 * drive + 0.08) * brace + 0.084 * shock + 0.064 * windup
+      z = mix(0.16, slam ? -0.36 : -0.51, drive) * brace - 0.078 * shock
+      lean = mix(lean, mix(slam ? 0.199 : -0.148, slam ? -0.527 : -0.351, drive), brace) - 0.074 * shock
+      yaw = mix(yaw, mix(slam ? -0.24 : -1.13, slam ? 0.418 : 0.984, drive), brace)
+      head -= 0.096 * windup + 0.058 * shock
       right.lerp(
         goal.set(
           mix(1.193, 0.353, hit),
-          mix(slam ? 4.59 : 2.18, 1.5, hit) + 0.047 * shock,
-          mix(slam ? -0.34 : 0.68, slam ? -1.861 : -2.39, hit) - 0.28 * sin(hit * PI),
+          mix(slam ? 4.59 : 2.18, 1.5, hit) + (slam ? 0.063 : -0.077) * shock,
+          mix(slam ? -0.34 : 0.68, slam ? -1.861 : -2.39, hit) - 0.36 * sin(hit * PI),
         ),
         ready,
       )
-      left.lerp(goal.set(-1.29, 2.415 - 0.45 * drive, -1.13 + 1.53 * drive), ready)
+      right.x += 0.19 * windup + 0.291 * settle
+      right.z -= (slam ? 0.019 : 0.138) * shock
+      left.lerp(goal.set(-1.29, 2.415 - 0.45 * drive, -1.13 + 1.53 * drive), brace)
+      left.z += 0.267 * shock
       angle = mix(angle, mix(slam ? 0.18 : -0.332, -0.103, hit), ready)
-      // Let the blade trail the descending hand and rebound just above the stone.
-      const drop = slam ? hit ** 1.5 : hit
+      const drop = slam ? hit ** 1.176 : hit
       elevation = mix(elevation, mix(slam ? 1.927 : -0.169, slam ? -0.436 : -0.129, drop), ready)
-      elevation += 0.035 * shock
-      roll = mix(roll, slam ? 1.57 : -0.654, ready)
+      elevation += (slam ? 0.054 : -0.032) * shock + 0.136 * settle
+      roll = mix(roll, slam ? 1.57 : -0.654, ready) + 0.19 * settle
       charge = ready
     } else if (action === 'nova') {
       const raised = ease(0.064, 0.561, p) * (1 - ease(0.65, 1, p))
@@ -1698,23 +1733,25 @@ export function createWarden() {
       elevation = mix(elevation, 1.187 - 0.92 * burst, raised)
       charge = raised
     } else if (action === 'stagger') {
-      const recoil = ease(0, 0.123, p) * (1 - ease(0.15, 0.37, p))
-      const slump = ease(0.174, 0.425, p) * (1 - ease(0.597, 1, p))
-      lean += 0.37 * recoil - 0.392 * slump
-      head += 0.16 * recoil - 0.321 * slump
-      x -= 0.17 * slump
-      y -= 0.137 * recoil + 0.356 * slump
+      const recoil = ease(0, 0.098, p) * (1 - ease(0.139, 0.312, p))
+      const slump = ease(0.149, 0.391, p) * (1 - ease(0.593, 1, p))
+      const catchBreath = sin(PI * ease(0.349, 0.724, p))
+      lean += 0.37 * recoil - 0.428 * slump + 0.048 * catchBreath
+      head += 0.16 * recoil - 0.346 * slump + 0.108 * catchBreath
+      x -= 0.17 * slump + 0.091 * recoil
+      y -= 0.137 * recoil + 0.391 * slump - 0.036 * catchBreath
       yaw -= 0.39 * recoil + 0.127 * slump
       right.z += 0.93 * recoil - 0.65 * slump
       right.y += 0.379 * recoil - 0.553 * slump
       left.z += 0.83 * recoil - 0.83 * slump
       left.y -= 0.48 * slump
       elevation += 0.311 * recoil + 0.11 * slump
-    } else if (action !== 'death' && time - parriedAt < 0.68) {
-      const recoil = time - parriedAt
-      const deflect = ease(0, 0.175, recoil) * (1 - ease(0.208, 0.68, recoil))
+    } else if (deflect) {
       lean += 0.32 * deflect
       yaw -= 0.303 * deflect
+      tilt += 0.119 * deflect
+      y -= 0.121 * deflect
+      left.z -= 0.34 * deflect
       right.y += 0.824 * deflect
       right.z += 0.311 * deflect
       elevation += 0.935 * deflect
@@ -1750,9 +1787,47 @@ export function createWarden() {
       mask.quaternion.slerp(previous.head, blend)
       left.lerp(previous.left, blend)
       right.lerp(previous.right, blend)
+      // An interrupted backhand ends on the far side of the waist. Carry
+      // the hilt around the cuirass, never along a chord through the body.
+      const arc = ease(-0.689, 0.998, -previous.right.x) * sin(PI * blend)
+      right.z -= 1.366 * arc
+      right.y += 0.228 * arc
     }
+    // The wrist reacts immediately, the torso follows. Applying this after
+    // cross-fading also preserves the initial deflection on a poise break.
+    right.y += 0.276 * kick
+    right.z += 0.236 * kick
+    right.x += 0.176 * kick
     aimLeft.copy(left)
     aimRight.copy(right)
+    // Meet the raised blade at the same angular crossing as the simulation.
+    // Stay in actor space, keeping the original pose as the rebound destination.
+    const sinceClash = time - max(state.blockAt ?? -10, state.parryAt ?? -10)
+    let contact = 0
+    if (guardTarget && sinceClash < 0.18) {
+      contact = 1 - ease(0.012, 0.18, sinceClash)
+    } else if (guardTarget && committed && !state.hit) {
+      const swing = attacks[action]
+      const bearing = Math.atan2(-guardTarget.x, -guardTarget.z)
+      const crossing = swing.contact + swing.slope * THREE.MathUtils.clamp(bearing, -swing.arc, swing.arc)
+      const until = (crossing - p) * (state.duration ?? swing.duration)
+      const inArc = 1 - ease(swing.arc + 0.12, swing.arc + 0.34, Math.abs(bearing))
+      contact = inArc * (1 - ease(0.013, 0.158, until)) * ease(-0.12, -0.01, until)
+    }
+    if (contact > 0) {
+      guardPoint.lerp(guardTarget, bind ? 1 - Math.exp(-48 * elapsed) : 1)
+      const radius = max(0.01, Math.hypot(guardPoint.x, guardPoint.z))
+      const reach = THREE.MathUtils.clamp(radius - 0.61, 0.61, 1.75)
+      // A close guard requires a side grip so the hilt clears the breastplate.
+      const sideGrip = THREE.MathUtils.clamp(1.86 - radius, 0.155, 0.856)
+      guardGrip.set(
+        (guardPoint.x * reach - guardPoint.z * sideGrip) / radius,
+        THREE.MathUtils.clamp(guardPoint.y + 0.115, 1.485, 1.932),
+        (guardPoint.z * reach + guardPoint.x * sideGrip) / radius,
+      )
+    }
+    bind += THREE.MathUtils.clamp(contact - bind, -elapsed * 12, elapsed * 12)
+    if (bind > 0) right.lerp(guardGrip, bind)
     for (let i = 0; i < legs.length; i++) {
       const { s, t, k, foot } = legs[i]
       // During stance the foot moves backward at exactly the speed of the root.
@@ -1782,7 +1857,9 @@ export function createWarden() {
       const hand = s > 0 ? right : left
       const pauldron = pauldrons[i]
       start.copy(pauldron.position).applyQuaternion(body.quaternion).add(body.position)
-      limb(bicep, arm, start, hand, pole.set(0.86 * s, -0.614, 1), 0.914, 0.866, 0.13)
+      // Keep the elbow outside the breastplate as the torso winds through a cut.
+      pole.set(0.971 * s, -0.584, 0.788).applyQuaternion(body.quaternion)
+      limb(bicep, arm, start, hand, pole, 0.914, 0.866, 0.13)
       glove.position.copy(hand)
       glove.quaternion.copy(arm.quaternion)
       const lift = s * (0.049 * breath + 0.177 * (hand.y - 1.8)) - 0.08 * side * flinch
@@ -1805,7 +1882,34 @@ export function createWarden() {
       elevation = max(elevation, -Math.asin(min(1, right.y / tip.position.y)))
       roll = mix(roll, previous.blade.z, blend)
     }
+    angle += 0.267 * kick
+    elevation += 0.497 * kick
+    roll -= 0.437 * kick
     bladeAngles.set(angle, elevation, roll)
+    if (bind > 0) {
+      // Aim from the solved wrist at full contact. Ease back to the authored
+      // strike even if the guard is dropped before the natural follow-through.
+      direction
+        .copy(guardGrip)
+        .lerp(right, bind ** 3)
+        .sub(guardPoint)
+      const bearing = Math.atan2(-direction.x, direction.z)
+      angle += THREE.MathUtils.clamp(bearing - angle, -1.82, 1.82) * bind
+      elevation = mix(elevation, Math.atan2(-direction.y, Math.hypot(direction.x, direction.z)), bind)
+    }
+    if (bind || releasing) {
+      // A late guard may first appear during the fastest part of a swing.
+      // Limit the wrist's angular velocity, including the first release frames.
+      const distance = Math.hypot(angle - wrist.x, elevation - wrist.y)
+      const step = 18.5 * elapsed
+      releasing = distance > step
+      if (releasing) {
+        angle = mix(wrist.x, angle, step / distance)
+        elevation = mix(wrist.y, elevation, step / distance)
+      }
+      elevation = max(elevation, -Math.asin(min(1, right.y / tip.position.y)))
+    }
+    wrist.set(angle, elevation, 0)
     direction.set(sin(angle) * cos(elevation), sin(elevation), -cos(angle) * cos(elevation))
     blade.quaternion.setFromUnitVectors(up, direction)
     blade.rotateY(roll)
@@ -1817,16 +1921,20 @@ export function createWarden() {
       elapsed,
     )
     const heat = (enraged ? 0.66 : 0.253) + 0.069 * breath
+    const glint = committed ? ease(0.299, 0.403, p) * (1 - ease(0.403, 0.501, p)) : 0
     furnace.color.setScalar(fade * (1.524 + heat + 2.54 * charge))
+    fuller.color.copy(furnace.color).multiplyScalar(1 + 0.621 * glint + 0.418 * kick)
+    fuller.color.g *= 1 + 1.44 * glint
+    fuller.color.b *= 1 + 4.7 * glint
     metal.emissive.setRGB(0.039 * heat + flash * 0.086, 0.009 * heat + flash * 0.023, 0.002 + flash * 0.006)
     gaze.material.opacity = fade * (0.917 + 0.092 * breath)
     sealGlow.material.opacity = fade * (0.434 + heat * 0.48 + 0.62 * nova)
     sealGlow.scale.setScalar(1.385 + 3.86 * nova)
     palmGlow.material.opacity = fade * (heat + 0.88 * nova)
     palmGlow.scale.setScalar(0.69 + 1.931 * nova)
-    bladeGlow.material.opacity = fade * (heat * 0.38 + 0.63 * charge)
-    bladeGlow.scale.setScalar(1.68 + 0.841 * charge)
-    wind = THREE.MathUtils.damp(wind, 0.459 * walk + 0.792 * charge + hover, 8, elapsed)
+    bladeGlow.material.opacity = fade * (heat * 0.38 + 0.63 * charge + 0.34 * glint)
+    bladeGlow.scale.setScalar(1.68 + 0.841 * charge + 0.53 * glint)
+    wind = THREE.MathUtils.damp(wind, 0.459 * walk + 0.792 * charge + hover + 0.46 * kick, 8, elapsed)
     flutter(time, wind)
   }
   update(0, 0)

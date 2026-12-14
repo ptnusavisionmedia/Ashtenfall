@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { contactPoint } from './strikes.js'
 
 // A small, prefiltered studio of the arena's colours. On curved metal this
 // gives the bright sky, dark horizon and torchlight their own moving reflections
@@ -78,18 +79,20 @@ export function createLighting(scene, renderer) {
   // for both fighters, even when contact, a parry and a stagger coincide.
   const energy = { impact: 5, parry: 16, ground: 11, heal: 5, block: 6, hurt: 4, nova: 22 }
   let decay = 0
-  function flash(name, { p, b }) {
+  function flash(name, { p, b }, intercept) {
     if (!flare.visible || !Object.hasOwn(energy, name) || flare.intensity > energy[name]) return
     const ground = name === 'ground' || name === 'nova'
-    const actor = ground || name === 'impact' ? b : p
-    const d = name === 'ground' ? 4.7 : ground ? 0 : actor === b ? 1 : 0.56
-    flare.position.set(
-      actor.x - Math.sin(actor.yaw) * d,
-      ground ? 0.65 : 1.28,
-      actor.z - Math.cos(actor.yaw) * d,
-    )
+    if (intercept) flare.position.copy(intercept)
+    else contactPoint(name, p, b, flare.position)
+    if (ground) flare.position.y += 0.52
     flare.color.setHex(
-      name === 'parry' || name === 'heal' ? 0xffdc81 : ground || name === 'hurt' ? 0xff5422 : 0xff9c43,
+      name === 'parry'
+        ? 0xd1edff
+        : name === 'heal'
+          ? 0xffdc81
+          : ground || name === 'hurt'
+            ? 0xff5422
+            : 0xff9c43,
     )
     flare.intensity = energy[name]
     decay = name === 'heal' ? 4.6 : ground ? 9 : 18

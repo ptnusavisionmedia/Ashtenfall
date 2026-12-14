@@ -98,7 +98,19 @@ try {
   assert.ok(await page.isVisible('#pause'))
   await key.press('Escape')
   assert.ok(await page.isVisible('#hud'))
-  console.log('Offline duel, retry and pause checks passed.')
+
+  // Release guard between rendered frames, then follow the parry with a light attack.
+  await key.down('w')
+  await advance(107)
+  await key.up('w')
+  await advance(8)
+  await key.press('f')
+  await advance(8)
+  await key.press('j')
+  await advance(10)
+  assert.equal(await page.textContent('#enemyHp'), '1290')
+  assert.deepEqual(errors, [])
+  console.log('Offline duel, retry, pause and tap-parry counter checks passed.')
 } finally {
   await browser.close()
 }

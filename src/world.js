@@ -8,6 +8,7 @@ import { createFX } from './fx.js'
 import { clamp } from './motion.js'
 import { CameraRig } from './camera.js'
 import { createLighting } from './lighting.js'
+import { attacks, contactPoint } from './strikes.js'
 
 function shadow(size) {
   const c = document.createElement('canvas')
@@ -54,6 +55,9 @@ export class World {
     scene.add(this.knight.root, this.warden.root, this.ps, this.bs)
     this.fx = createFX(scene, this.knight, this.warden, this.sky.material.uniforms.clouds)
     this.projection = new T.Vector3()
+    this.intercept = new T.Vector3()
+    this.guardLocal = new T.Vector3()
+    this.swordTip = new T.Vector3()
     this.configure()
     this.reset()
   }
@@ -61,6 +65,7 @@ export class World {
     this.rig.reset()
     this.eclipse = 0
     this.lastTime = 0
+    this.clash = null
     this.fx.reset()
   }
   configure() {
@@ -94,10 +99,35 @@ export class World {
     this.cost = this.seen = 0
   }
   effect(name, battle) {
-    this.fx.burst(name, battle)
-    this.lighting.flash(name, battle)
-    const hit = { hurt: 0.135, parry: 0.093, ground: 0.086, impact: 0.059, nova: 0.11, stagger: 0.056 }[name]
-    if (hit && this.settings.shake) this.rig.shake = hit * 0.48
+    if (name === 'parry' || name === 'block') {
+      // Wait for the actual guard pose before placing these effects.
+      this.clash = name
+    } else {
+      this.fx.burst(name, battle)
+      this.lighting.flash(name, battle)
+    }
+    if (this.settings.shake) this.rig.impact(name, battle.p)
+  }
+  guardTarget(battle) {
+    const { p, b, time } = battle
+    const swing = attacks[b.action]
+    const recoil = time - Math.max(p.parryAt, p.blockAt) < 0.19
+    if (!recoil && !(p.action === 'guard' && swing?.step && Math.hypot(p.x - b.x, p.z - b.z) <= swing.reach))
+      return null
+    if (!recoil || this.clash) {
+      // Sample just past the hilt. A tap on the very frame of contact can
+      // precede the first raised pose, in which case use the guard stance.
+      this.knight.base.getWorldPosition(this.intercept)
+      this.knight.tip.getWorldPosition(this.swordTip)
+      this.intercept.lerp(this.swordTip, 0.21)
+      if (this.intercept.y < 1.22) contactPoint('parry', p, b, this.intercept)
+    }
+    if (this.clash) {
+      this.fx.burst(this.clash, battle, this.intercept)
+      this.lighting.flash(this.clash, battle, this.intercept)
+      this.clash = null
+    }
+    return this.warden.root.worldToLocal(this.guardLocal.copy(this.intercept))
   }
   orbit(dx, dy) {
     const gain = this.settings.sensitivity / 100
@@ -122,8 +152,14 @@ export class World {
     this.ps.position.set(p.x - 0.055, 0.019, p.z + 0.19)
     this.bs.position.set(b.x - 0.15, 0.022, b.z + 0.37)
     this.knight.update(time, animationDt, p)
-    this.warden.update(time, animationDt, battle.awake ? b : { ...b, action: 'awaken' })
-    this.fx.update(time, animationDt, battle)
+    this.warden.update(
+      time,
+      animationDt,
+      battle.awake ? b : { ...b, action: 'awaken' },
+      this.guardTarget(battle),
+    )
+    // Particles and light keep moving during the brief pause on contact.
+    this.fx.update(dt, battle)
     this.renderer.render(this.scene, cam)
     return this.projection.set(b.x, b.action === 'awaken' ? 2.1 : 2.62, b.z).project(cam)
   }

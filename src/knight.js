@@ -1445,6 +1445,100 @@ function limb(parent, materials, s, leg) {
   return { place, end, origin, pole }
 }
 
+// Actor-space animation keys. Each row holds normalized time, wrist position,
+// blade yaw / elevation / bank, then chest yaw / lean / tilt and hip drop /
+// forward travel / weight shift. The collision frames are keys, not estimates.
+// prettier-ignore
+const cuts = [
+  // Descending forehand. Let the point fall away before drawing it back in.
+  [
+    [0,    .39,-.01, .02,  1.89,-.55, .00,   .00, .03, .00, .00,  .00,  .00],
+    [.14,  .55, .29, .05,  2.28, .09, .41,  -.45,-.01,-.11, .05, -.06,  .07],
+    [.255, .65, .62,-.03,  1.89, .62, .89,  -.89,-.08,-.15, .12, -.09,  .11],
+    [.355, .45, .64,-.45,  .795, .29,1.06,  -.24, .07,-.08, .09,  .04,  .02],
+    [.44,  .08, .45,-.72, -.014,-.11,1.10,   .32, .24, .06, .13,  .14, -.06],
+    [.525,-.34, .28,-.44, -.875,-.39,1.17,   .83, .32, .16, .17,  .18, -.10],
+    [.642,-.41, .18,-.24, -1.65,-.55,1.02,  1.04, .35, .16, .16,  .16, -.12],
+    [.773,-.31, .23,-.39, -1.41,-.64, .61,   .82, .24, .09, .13,  .11, -.08],
+    [.904, .07, .23,-.52,  -.08,-.68, .04,   .28, .18, .02, .08,  .06, -.03],
+    [1,    .36, .08,-.21,  1.37,-.55,-.08,   .02, .06, .00, .02,  .00,  .00],
+  ],
+  // Rising return. The hips unwind first and drive the blade up and out.
+  [
+    [0,   -.30, .23,-.39, -1.39,-.64, .59,   .79, .23, .08, .12,  .09, -.07],
+    [.18, -.39, .20,-.28, -1.85,-.46, .88,   .97, .26, .17, .18, -.02, -.10],
+    [.26, -.42, .23,-.34, -1.81,-.39,1.04,   .92, .29, .18, .20, -.03, -.11],
+    [.355,-.35, .29,-.48, -.839,-.27,1.16,   .60, .22, .09, .15,  .03, -.05],
+    [.44,  .06, .41,-.71,  -.07, .02,1.12,   .06, .13,-.04, .10,  .14,  .04],
+    [.525, .42, .58,-.43,   .81, .29, .92,  -.54, .04,-.15, .06,  .15,  .10],
+    [.632, .61, .78,-.07,  1.76, .58, .49,  -.93,-.10,-.14, .02,  .12,  .10],
+    [.788, .53, .68, .10,  2.21, .70, .22,  -.81,-.06,-.09, .07,  .04,  .07],
+    [1,    .42, .08, .05,  2.04,-.41, .04,  -.08, .01, .00, .02,  .00,  .00],
+  ],
+  // Two-handed diagonal finish. Bring the second hand to the pommel on the rise.
+  [
+    [0,    .53, .68, .10,  2.21, .70, .22,  -.81,-.06,-.09, .07,  .04,  .07],
+    [.176, .30, .96,-.03,  1.68,1.42, .25,  -.82,-.09,-.12, .11, -.08,  .09],
+    [.255, .26,1.02,-.18,  1.32,1.35, .39,  -.70,-.12,-.14, .09, -.06,  .08],
+    [.34,  .28, .88,-.43,  .886, .88, .56,  -.27, .02,-.08, .06,  .03,  .03],
+    [.44,  .05, .51,-.74,  -.01, .08, .73,   .20, .27, .12, .15,  .18, -.05],
+    [.54, -.27, .19,-.45, -.942,-.55, .67,   .79, .54, .21, .24,  .23, -.12],
+    [.653,-.34, .14,-.36, -1.35,-.62, .52,   .91, .60, .17, .25,  .22, -.11],
+    [.855,-.06, .29,-.54,  -.43,-.55, .19,   .41, .31, .05, .13,  .13, -.06],
+    [1,    .35, .13,-.22,  1.32,-.46, .00,   .09, .10, .00, .04,  .02,  .00],
+  ],
+  // Heavy overhead. Long gather, short accelerating drop, low weighted recovery.
+  [
+    [0,    .39,-.01, .02,  1.89,-.55, .00,   .00, .03, .00, .00,  .00,  .00],
+    [.145, .56, .22,-.12,  1.74,-.19, .11,  -.35, .24,-.09, .15, -.04,  .08],
+    [.305, .28, .85,-.34,   .62,1.49, .16,  -.57,-.09,-.11, .11, -.10,  .10],
+    [.412, .14,1.05, .03,   .08,2.33, .09,  -.43,-.22,-.07, .04, -.08,  .07],
+    [.487, .09,1.07,-.18,   .05,1.75, .06,  -.19,-.11,-.03, .03,  .02,  .02],
+    [.57,  .04, .54,-.79,  -.01, .23, .02,   .14, .36, .03, .15,  .21, -.04],
+    [.675, .01, .13,-.77,  -.12,-.57, .00,   .28, .87, .09, .29,  .27, -.08],
+    [.763, .02, .12,-.67,  -.14,-.54, .03,   .27, .85, .08, .29,  .25, -.09],
+    [.896, .18, .36,-.59,   .27,-.25, .07,   .03, .38, .04, .14,  .08, -.03],
+    [1,    .39, .09,-.20,  1.47,-.43, .05,  -.06, .11, .00, .04,  .01,  .00],
+  ],
+  // A successful deflection leaves the hand high and wide. Gather at the
+  // right ribs, extend straight down the center, retract into the return cut.
+  [
+    [0,    .49, .54,-.54,   .91, .46,-1.05,  -.64, .18,-.11, .12,  .05,  .09],
+    [.17,  .39, .44,-.12,   .24, .17,-1.29,  -.59, .11,-.09, .15, -.05,  .11],
+    [.259, .31, .46,-.18,  -.13, .05,-1.38,  -.33, .21,-.05, .16, -.01,  .07],
+    [.366, .17, .51,-.69,  -.08, .03,-1.44,   .25, .32, .06, .14,  .18, -.04],
+    [.44,  .13, .56,-.96,  -.07, .03,-1.39,   .64, .44, .09, .17,  .29, -.09],
+    [.502, .12, .53,-.95,  -.09, .02,-1.37,   .68, .50, .12, .18,  .31, -.10],
+    [.66,  .16, .42,-.43,  -.34,-.22,-1.04,   .45, .32, .10, .14,  .17, -.07],
+    [.782,-.14, .25,-.40, -1.28,-.49, .28,   .61, .20, .06, .11,  .06, -.05],
+    [1,    .35, .05,-.13,  1.42,-.51, .02,   .11, .07, .00, .03,  .01,  .00],
+  ],
+]
+
+// Monotone Hermite tangents preserve the velocity through a contact while
+// keeping the hand within the authored reach at the ends of each stroke.
+function tangent(a, b) {
+  return a * b <= 0 ? 0 : (2 * a * b) / (a + b)
+}
+
+function sampleCut(frames, progress, out) {
+  let i = 0
+  while (i < frames.length - 2 && frames[i + 1][0] < progress) i++
+  const a = frames[i],
+    b = frames[i + 1],
+    before = frames[i - 1],
+    after = frames[i + 2]
+  const dt = b[0] - a[0]
+  const u = (progress - a[0]) / dt
+  const k = u * (1 - u) * dt
+  for (let c = 1; c < a.length; c++) {
+    const slope = (b[c] - a[c]) / dt
+    const aSpeed = before ? tangent((a[c] - before[c]) / (a[0] - before[0]), slope) : 0
+    const bSpeed = after ? tangent(slope, (after[c] - b[c]) / (after[0] - b[0])) : 0
+    out[c - 1] = mix(a[c], b[c], u * u * (3 - 2 * u)) + k * ((1 - u) * aSpeed - u * bSpeed)
+  }
+}
+
 export function createKnight({ grain = metalGrain(), mantle = mantleMap() } = {}) {
   const root = new THREE.Group()
   root.name = 'Knight'
@@ -1469,6 +1563,7 @@ export function createKnight({ grain = metalGrain(), mantle = mantleMap() } = {}
     ...limb(hips, materials, s, true),
     s,
     anchor: vec(),
+    stepFrom: vec(),
     planted: false,
     phase: 0,
   }))
@@ -1522,10 +1617,16 @@ export function createKnight({ grain = metalGrain(), mantle = mantleMap() } = {}
     const gap = low - root.matrixWorld.elements[13]
     hips.position.y += max(0.004 - gap, min(0, (0.04 - gap) * 0.82) * tuck)
   }
+  const cut = new Float32Array(12)
   let linked = false,
+    counter = false,
     lastMode = '',
     lastCombo = 0,
+    lastProgress = 0,
     lastTime = 0,
+    lastX = 0,
+    lastZ = 0,
+    traveled = 0,
     blendAge = 1,
     blendDuration = 0.09,
     recoveringRoll = false
@@ -1545,9 +1646,32 @@ export function createKnight({ grain = metalGrain(), mantle = mantleMap() } = {}
     orientation = new THREE.Matrix4()
   const inverse = new THREE.Quaternion(),
     invRoll = new THREE.Quaternion()
+  const gripOrientation = new THREE.Quaternion()
+  const parentOrientation = new THREE.Quaternion(),
+    desired = new THREE.Quaternion()
   const floor = vec(),
     rollAxis = vec(),
     localUp = vec()
+  // Blend in the actor frame when an action is interrupted. A local wrist
+  // blend would add the chest turn a second time during a quick guard cancel.
+  function settleWrist(dt, reset, limit) {
+    parentOrientation.multiplyQuaternions(hips.quaternion, torso.quaternion)
+    desired.multiplyQuaternions(parentOrientation, right.end.quaternion)
+    if (reset || !limit) gripOrientation.copy(desired)
+    else gripOrientation.rotateTowards(desired, dt * limit)
+    const y = hips.position.y + temp.copy(right.end.position).applyQuaternion(parentOrientation).y
+    axis.copy(up).applyQuaternion(gripOrientation)
+    const minHeight = clamp((0.044 - y) / swordLength, -1, 1)
+    if (axis.y < minHeight) {
+      temp
+        .set(axis.x, 0, axis.z)
+        .normalize()
+        .multiplyScalar(sqrt(1 - minHeight ** 2))
+      temp.y = minHeight
+      gripOrientation.premultiply(desired.setFromUnitVectors(axis, temp))
+    }
+    right.end.quaternion.multiplyQuaternions(parentOrientation.invert(), gripOrientation)
+  }
   function update(time, dt, state = {}) {
     const { action = 'idle', progress = 0, combo = 0 } = state
     const reset = (dt === 0 && time === 0) || time < lastTime
@@ -1555,54 +1679,120 @@ export function createKnight({ grain = metalGrain(), mantle = mantleMap() } = {}
     const mode = moving ? 'locomotion' : action
     if (reset) {
       blendAge = 1
-      recoveringRoll = linked = false
+      traveled = 0
+      recoveringRoll = linked = counter = false
       forward = side = steering = guard = speed = pace = gait = 0
-      for (const leg of legs) leg.planted = false
-    } else if (lastMode && (mode !== lastMode || (action === 'attack' && combo !== lastCombo))) {
+      for (const leg of legs) {
+        leg.planted = false
+        leg.stepFrom.set(leg.s * 0.184, 0.114, leg.s * 0.124)
+      }
+    } else if (
+      lastMode &&
+      (mode !== lastMode ||
+        (action === 'attack' && combo !== lastCombo) ||
+        (action === 'dodge' && progress < lastProgress))
+    ) {
       recoveringRoll = lastMode === 'dodge'
       linked = mode === 'attack' && lastMode === 'attack' && combo !== lastCombo
+      traveled = 0
+      counter = mode === 'attack' && (guard > 0.26 || time - (state.parryAt ?? -10) < 0.36)
+      for (const leg of legs) {
+        leg.stepFrom.copy(leg.end.position).applyQuaternion(hips.quaternion).add(hips.position)
+      }
       for (const q of joints) {
         q.from.copy(q.node.position)
         q.rot.copy(q.node.quaternion)
       }
-      blendDuration = mode === 'dodge' || mode === 'hurt' ? 0.067 : 0.094
+      blendDuration =
+        mode === 'dodge' && (recoveringRoll || (lastMode === 'locomotion' && guard < 0.1))
+          ? 0.039
+          : mode === 'dodge' || mode === 'hurt'
+            ? 0.068
+            : action === 'guard' || linked
+              ? 0.089
+              : counter || recoveringRoll
+                ? 0.108
+                : 0.094
       blendAge = 0
     }
     lastTime = time
     lastMode = mode
     lastCombo = combo
+    lastProgress = progress
     blendAge += dt
     materials.plate.emissive.setRGB(0.19, 0.026, 0.009).multiplyScalar(state.flash || 0)
     const p = clamp(progress, 0, 1)
     const heavy = action === 'heavy',
       attacking = action === 'attack' || heavy
+    const x = state.x ?? 0,
+      z = state.z ?? 0,
+      facing = state.yaw ?? 0
+    if (attacking && !reset) {
+      // Use measured travel. Close to an enemy a lunge can be shortened
+      // by the collision solver, so the rear boot should not slide forward.
+      traveled += max(0, (lastX - x) * sin(facing) + (lastZ - z) * cos(facing))
+    }
+    lastX = x
+    lastZ = z
     const impact = heavy ? 0.57 : 0.44
-    const swing = smooth(p, impact - 0.172, impact + 0.172)
-    const windup = smooth(p, 0, impact - 0.16)
-    const followThrough = smooth(p, impact + 0.184, 1)
-    const strike = attacking ? windup * (1 - followThrough) : 0
-    // The second slash picks up exactly where the first one finished.
-    const grip = linked && combo === 1 ? mix(0.86, 1, windup) * (1 - followThrough) : strike
     const reverse = combo === 1 && !heavy ? -1 : 1
     const overhead = heavy || combo === 2
-    const turn = (overhead ? 0.35 : 0.84) * (2 * swing - 1) * reverse * strike
+    const strike = attacking ? 1 - smooth(p, heavy ? 0.89 : 0.82, 1) : 0
+    const grip = overhead ? strike * smooth(p, 0.04, heavy ? 0.27 : 0.19) : 0
+    const stepTime = reset ? 1 : dt
     const hurt = action === 'hurt' ? smooth(p, 0, 0.146) * (1 - smooth(p, 0.146, 1)) : 0
     const sinceBlock = time - (state.blockAt ?? -10)
     const sinceParry = time - (state.parryAt ?? -10)
-    const block = smooth(sinceBlock, 0, 0.054) * (1 - smooth(sinceBlock, 0.054, 0.276))
-    const parry = smooth(sinceParry, 0, 0.059) * (1 - smooth(sinceParry, 0.087, 0.32))
+    const sinceGuard = time - (state.guardAt ?? -10)
+    const sinceImpact = time - (state.impactAt ?? -10)
+    const impulse =
+      attacking && p > 0.255 ? smooth(sinceImpact, 0, 0.035) * (1 - smooth(sinceImpact, 0.035, 0.127)) : 0
+    if (attacking) {
+      const riposte = !heavy && state.riposte
+      const skip = counter && !riposte && combo === 0 ? 0.142 * (1 - smooth(p, 0, 0.27)) : 0
+      sampleCut(cuts[heavy ? 3 : riposte ? 4 : combo], p + skip, cut)
+    } else cut.fill(0)
+    const [
+      handX,
+      wristY,
+      handZ,
+      bladeYaw,
+      bladePitch,
+      bank,
+      twist,
+      bend,
+      tilt,
+      compressionY,
+      advance,
+      transfer,
+    ] = cut
+    const turn = twist * strike
+    const plant = attacking ? smooth(p, impact - 0.188, impact + 0.012) * strike : 0
+    // The parry begins on the button edge, even for a one-frame tap. Holding
+    // the button settles into a braced stance once the interception has passed.
+    const hold = action === 'guard'
+    const tap = smooth(sinceGuard, -0.009, 0.104) * (1 - smooth(sinceGuard, 0.231, 0.379))
+    const intercept = moving ? tap * (1 - smooth(sinceGuard, 0.101, 0.228)) : 0
+    const block = moving ? smooth(sinceBlock, 0, 0.048) * (1 - smooth(sinceBlock, 0.064, 0.286)) : 0
+    const parry = moving ? smooth(sinceParry, 0.009, 0.118) * (1 - smooth(sinceParry, 0.141, 0.335)) : 0
+    const catchBlade = moving ? smooth(sinceParry, -0.01, 0.033) * (1 - smooth(sinceParry, 0.036, 0.115)) : 0
+    guard = moving ? max(damp(guard, hold ? 1 : 0, hold ? 13 : 14, stepTime), tap, catchBlade, parry) : 0
     const death = action === 'death' ? smooth(p, 0, 0.9) : 0
     const heal = action === 'heal' ? smooth(p, 0, 0.43) * (1 - smooth(p, 0.69, 1)) : 0
-    const roll = action === 'dodge' ? smooth(p, 0.076, 0.886) : 0
-    const tuck = action === 'dodge' ? smooth(p, 0, 0.214) * (1 - smooth(p, 0.761, 1)) : 0
+    const dodging = action === 'dodge'
+    const roll = dodging ? smooth(p, 0.015, 0.785) : 0
+    const tuck = dodging ? smooth(p, 0.011, 0.191) * (1 - smooth(p, 0.602, 0.842)) : 0
+    const push = dodging ? sin(PI * smooth(p, 0, 0.207)) : 0
+    const land = dodging ? sin(PI * smooth(p, 0.563, 0.995)) : 0
+    const rollX = state.rollRight || 0,
+      rollZ = state.rollForward ?? 1
+    const shoulder = abs(rollX) > 0.34 ? Math.sign(rollX) : rollZ < 0 ? 1 : -1
     const breath = sin(time * 2.3)
     const F = state.forward ?? (state.speed || 0) * SPRINT,
       R = state.strafe || 0
     const actual = min(SPRINT, Math.hypot(F, R))
-    const stepTime = reset ? 1 : dt
     const recovery = attacking || action === 'hurt' ? smooth(p, 0.76, 0.93) : 0
     const travel = moving || action === 'heal' ? actual : actual * recovery
-    guard = damp(guard, action === 'guard' ? 1 : 0, 21, stepTime)
     speed = damp(speed, travel, 18, stepTime)
     pace = damp(pace, min(1, travel / 1.45), 23, stepTime)
     // Preserve the final stride direction while fading back to a rest pose.
@@ -1617,30 +1807,55 @@ export function createKnight({ grain = metalGrain(), mantle = mantleMap() } = {}
     const drive = pace * (0.54 + run * 0.46)
     const armBeat = (cos(gait - 0.28) + 0.056 * sin(2 * gait)) * drive
     const weight = cos(gait - 0.96) * pace
-    const shift = (0.053 - run * 0.018) * weight
-    // Pelvis leads the stride, shoulders counter-rotate, gaze stays on the target.
-    const pelvisYaw = cos(gait - 0.12) * forward * drive * 0.204 - drive * side * 0.27 + turn * 0.36
+    const shift =
+      (0.053 - run * 0.018) * weight +
+      transfer * strike -
+      0.057 * intercept +
+      0.096 * parry +
+      rollX * (0.125 * push + 0.09 * land)
+    // Hips lead a strike. The chest follows and the wrist releases last.
+    const pelvisYaw =
+      cos(gait - 0.12) * forward * drive * 0.204 -
+      drive * side * 0.27 +
+      turn * 0.342 +
+      reverse * plant * (1 - smooth(p, impact, impact + 0.164)) * 0.333 -
+      0.156 * parry -
+      0.095 * guard
     const chestYaw =
       turn +
-      0.19 * block -
-      0.51 * parry -
+      0.13 * block -
+      0.53 * parry +
+      0.246 * intercept +
+      0.17 * catchBlade -
       armBeat * forward * 0.232 -
       drive * side * 0.37 +
-      steering * 0.12 -
+      0.12 * steering -
       0.24 * guard +
       0.31 * hurt
     const lean =
-      0.029 +
+      mix(0.029, bend, strike) +
       drive * (0.12 + 0.18 * forward) +
-      0.113 * guard -
-      0.131 * block +
+      0.113 * guard +
+      0.107 * intercept -
+      0.141 * block +
       0.119 * parry +
       0.027 * cos(2 * gait - 0.88) * drive +
-      0.91 * death +
-      strike * (swing * (overhead ? 0.61 : 0.35) - 0.13) -
+      0.91 * death -
       hurt * (0.283 + 0.145 * sin(TAU * p)) -
-      0.12 * heal
-    const leanSide = -0.061 * weight - drive * side * 0.226 + steering * 0.154 + 0.13 * hurt + 0.19 * death
+      0.12 * heal -
+      0.063 * impulse +
+      push * (0.24 + 0.181 * rollZ) +
+      land * (0.414 + 0.119 * rollZ)
+    const leanSide =
+      -0.061 * weight -
+      drive * side * 0.226 +
+      steering * 0.154 +
+      0.13 * hurt +
+      0.19 * death +
+      tilt * strike +
+      0.128 * intercept -
+      0.128 * parry -
+      rollX * (push * 0.22 + land * 0.25)
     const period = TAU / gaitRate(max(1, speed))
     const cycleDistance = period * max(1, speed)
     const span = mix(forward < 0 ? 0.706 : 0.846, 0.466, lateral * lateral)
@@ -1651,30 +1866,44 @@ export function createKnight({ grain = metalGrain(), mantle = mantleMap() } = {}
       mix(0.972 + 0.005 * breath, strideHeight, pace) -
       0.48 * death -
       (0.075 - 0.042 * pace) * guard -
-      (0.068 + 0.05 * swing) * strike -
-      0.071 * block -
+      compressionY * strike -
+      0.046 * intercept -
+      0.083 * block -
       0.042 * parry -
-      0.092 * hurt
-    const lunge = strike * (0.206 * swing - 0.062) - 0.091 * hurt - 0.065 * block + 0.058 * parry
+      0.092 * hurt -
+      0.18 * push -
+      0.223 * land
+    const lunge =
+      strike * advance -
+      0.091 * hurt -
+      0.067 * block +
+      0.065 * parry +
+      0.097 * intercept -
+      0.039 * impulse +
+      rollZ * (0.105 * push + 0.117 * land)
 
-    // Cross(up, travel) is the rolling axis, independent of the lock-on yaw.
-    // Offset the pelvis about the center of the folded body, not the ankles.
-    rollAxis.set(-(state.rollForward ?? 1), 0, -(state.rollRight || 0))
+    // Rotate about the folded center of mass. The shoulder dips into the
+    // movement before the feet leave the ground, then the lead boot reaches out.
+    rollAxis.set(-rollZ, 0, -rollX)
     if (rollAxis.lengthSq() < 0.001) rollAxis.set(-1, 0, 0)
     rollAxis.normalize()
     hips.quaternion.setFromAxisAngle(rollAxis, TAU * roll)
     invRoll.copy(hips.quaternion).invert()
     localUp.copy(up).applyQuaternion(invRoll)
-    const rollingHeight = 0.508 + 0.25 * abs(localUp.z) + 0.094 * abs(localUp.x)
-    hips.position.set(0, -0.116 * tuck, 0.318 * tuck).applyQuaternion(hips.quaternion)
+    const rollingHeight = 0.466 + 0.201 * abs(localUp.z) + 0.072 * abs(localUp.x)
+    hips.position.set(-0.048 * shoulder * tuck, -0.113 * tuck, 0.298 * tuck).applyQuaternion(hips.quaternion)
     hips.position.x += shift * (1 - tuck)
     hips.position.y += mix(height, rollingHeight, tuck)
     hips.position.z -= lunge
-    belt.rotation.set(-0.053 * drive - 0.23 * tuck, pelvisYaw, 0.063 * weight + 0.05 * strike * reverse)
+    belt.rotation.set(
+      -0.053 * drive - 0.23 * tuck,
+      pelvisYaw,
+      0.063 * weight - 0.42 * tilt * strike + 0.095 * tuck * shoulder,
+    )
     torso.rotation.set(
-      mix(-lean + 0.012 * breath, -1.18, tuck),
-      mix(chestYaw, rollAxis.z * 0.136 + 0.155 * sin(TAU * roll), tuck),
-      leanSide * (1 - tuck) + tuck * 0.164 * cos(TAU * roll),
+      mix(-lean + 0.012 * breath, -1.092 - 0.14 * sin(PI * roll), tuck),
+      mix(chestYaw, shoulder * (0.18 + 0.226 * sin(TAU * roll)), tuck),
+      leanSide * (1 - tuck) + tuck * shoulder * (0.133 - 0.159 * cos(TAU * roll)),
       'YXZ',
     )
     inverse.copy(torso.quaternion).invert()
@@ -1686,11 +1915,14 @@ export function createKnight({ grain = metalGrain(), mantle = mantleMap() } = {}
           0.13 * hurt -
           0.019 * breath -
           death * 1.13 +
-          0.34 * heal,
+          0.34 * heal -
+          0.16 * land -
+          0.143 * push +
+          0.052 * impulse,
         -0.51,
         tuck,
       ),
-      (-chestYaw * 0.74 + 0.105 * steering + 0.066 * sin(0.9 * time)) * (1 - tuck),
+      (-chestYaw * 0.74 + 0.105 * steering + 0.164 * shoulder * land + 0.066 * sin(0.9 * time)) * (1 - tuck),
       -hurt * 0.29 - 0.54 * leanSide,
     )
 
@@ -1733,42 +1965,67 @@ export function createKnight({ grain = metalGrain(), mantle = mantleMap() } = {}
       } else anchor.set(x, 0, z)
       leg.planted = contact && pace > 0.6
       leg.phase = cycle
-      const bootPitch = pitch * pace
-      const footYaw = -s * 0.144 - side * 0.383 * pace * (0.66 + s * side * 0.34)
-      // The bottom ring of the sabaton spans local z = -0.216 ... +0.094.
+      // Lead foot lands just before impact, rear heel rolls over as the
+      // body follows through. The return swaps the lead without a stance reset.
+      const lead = s === -reverse
+      const stepStart = impact - (lead ? (heavy ? 0.386 : 0.335) : 0.165)
+      const stepEnd = impact + (lead ? -0.027 : 0.205)
+      const stepT = smooth(p, stepStart, stepEnd)
+      const liftStep = strike * sin(PI * stepT)
+      const leadOut = s === shoulder
+      const heelTurn = lead ? 0.196 * liftStep : -0.341 * liftStep
+      const bootPitch =
+        pitch * pace + heelTurn - (leadOut ? push : land) * 0.32 - (s > 0 ? 0.213 : 0) * intercept
+      const footYaw =
+        -s * 0.144 -
+        side * 0.383 * pace * (0.66 + s * side * 0.34) +
+        strike * (lead ? reverse * 0.091 : -s * 0.302) * stepT -
+        rollX * 0.314 * land
       const pivot = bootPitch >= 0 ? 0.094 : -0.216
       const soleY = 0.114 * cos(bootPitch) + pivot * sin(bootPitch)
       const soleZ = pivot * (1 - cos(bootPitch)) + 0.114 * sin(bootPitch)
-      const strikeStep = s < 0 ? smooth(p, 0.03, impact) : smooth(p, impact, 0.88)
-      const actionLift = strike * sin(PI * strikeStep) * (s < 0 ? 0.122 : 0.069)
+      const restX = s * (0.184 + 0.041 * guard + 0.031 * block)
+      const restZ = s * (0.124 + 0.125 * guard + 0.089 * intercept)
+      const reach = lead ? -(heavy ? 0.492 : 0.422) : 0.24
+      const stepX = mix(leg.stepFrom.x, s * (lead ? 0.215 : 0.261), stepT)
+      const stepZ = mix(min(leg.stepFrom.z + traveled, 0.373), reach, stepT)
+      const landingStep = land * (leadOut ? 0.322 : -0.173)
+      const toeLift = liftStep * (lead ? (heavy ? 0.172 : 0.124) : 0.071)
+      const slideX = mix(restX, stepX, strike) + landingStep * rollX + s * 0.068 * land
+      const slideZ = mix(restZ, stepZ, strike) - landingStep * rollZ
       target.set(
-        mix(s * (0.184 + 0.052 * strike), s * max(0.04, s * anchor.x), pace) + sin(footYaw) * soleZ - shift,
-        soleY - height + lift * pace + actionLift,
-        mix(s * (0.124 + 0.19 * strike + 0.128 * guard), anchor.z, pace) + cos(footYaw) * soleZ + lunge,
+        mix(slideX, s * max(0.04, s * anchor.x), pace) + sin(footYaw) * soleZ - shift,
+        soleY - height + lift * pace + toeLift + (leadOut ? 0.021 * push : 0.058 * land),
+        mix(slideZ, anchor.z, pace) + cos(footYaw) * soleZ + lunge,
       )
       target.lerp(
         temp.set(
-          s * 0.17,
-          -0.207 + s * 0.029 * cos(TAU * roll),
-          0.027 + s * (0.076 + 0.076 * sin(TAU * roll)),
+          s * 0.154,
+          -0.199 + s * shoulder * 0.071 * cos(TAU * roll),
+          0.018 + s * (0.084 + 0.103 * sin(TAU * roll)) - 0.13 * land * rollZ,
         ),
         tuck,
       )
       target.lerp(temp.set(s * 0.166, -0.364, 0.433), death)
       leg.origin.set(s * 0.111 * cos(pelvisYaw), 0.005 * s * weight, -s * 0.111 * sin(pelvisYaw))
-      leg.pole.set(s * 0.156 + side * pace * 0.53, 0.48 * tuck, -1)
+      leg.pole.set(s * 0.156 + side * pace * 0.53 + rollX * (0.235 * tuck + 0.507 * land), 0.48 * tuck, -1)
       leg.place(target)
-      leg.end.rotation.set(mix(bootPitch, -0.552, tuck) - 0.86 * death, footYaw, 0, 'YXZ')
+      leg.end.rotation.set(
+        mix(bootPitch, -0.578 - s * 0.253 * sin(TAU * roll), tuck) - 0.86 * death,
+        footYaw,
+        0,
+        'YXZ',
+      )
     }
 
-    // Author the blade arc in the actor's frame. Counter-rotating the wrist
-    // against the chest keeps the center crossing on the damage frame.
+    // Blend wrist targets in the actor's frame before solving the elbow.
+    // Bank rotates the bevel into the swing without shifting the tip.
     const pump = armBeat * forward
-    const recoil = sin(followThrough * PI) * (attacking ? 1 : 0)
-    const brace = smooth(guard, 0, 1)
+    const brace = guard
     const follow = cos(gait - 0.64) * drive
     let yaw = 1.893 + 0.024 * sin(time * 1.39) + 0.316 * follow * forward + 0.489 * drive - 0.22 * steering
     let pitch = -0.556 + 0.024 * breath + drive * 0.31 - 0.104 * follow
+    let wristBank = -0.126 * follow
     target.set(
       0.388 + 0.034 * drive - armBeat * side * 0.106,
       -0.013 + 0.011 * breath + 0.142 * drive + 0.126 * max(0, -pump),
@@ -1780,45 +2037,50 @@ export function createKnight({ grain = metalGrain(), mantle = mantleMap() } = {}
       -0.152 - 0.412 * pump,
     )
     if (attacking) {
-      const arc = (1 - 2 * swing) * reverse
-      const attackYaw = overhead ? arc * 0.36 : arc * 1.68
-      const attackPitch = overhead ? 2.32 - 3.05 * smooth(swing, 0, 0.798) : arc * 0.66 - 0.08
-      yaw = mix(yaw, attackYaw, grip)
-      pitch = mix(pitch, attackPitch, grip) + recoil * (reverse < 0 ? 0.173 : -0.142)
-      target.lerp(
+      yaw = mix(yaw, bladeYaw, strike)
+      pitch = mix(pitch, bladePitch + 0.046 * impulse, strike)
+      wristBank = mix(wristBank, bank - 0.096 * impulse, strike)
+      target.lerp(temp.set(handX, wristY + 0.023 * impulse, handZ + 0.051 * impulse), strike)
+      const counterweight = reverse * (2 * plant - 1)
+      other.lerp(
         temp.set(
-          0.155 + 0.471 * sin(attackYaw * 0.74),
-          0.409 + 0.415 * sin(attackPitch),
-          -0.128 - 0.553 * cos(attackYaw * 0.74) * cos(attackPitch * 0.5),
+          -0.451 - 0.084 * counterweight,
+          0.377 - 0.12 * counterweight,
+          -0.095 + 0.391 * counterweight,
         ),
-        grip,
+        strike,
       )
-      target.y += 0.089 * recoil
-      other.lerp(temp.set(-0.591, 0.285, 0.293), strike)
     }
     target.lerp(
       temp.set(
-        0.27 + 0.187 * parry,
-        0.373 + 0.024 * weight + 0.092 * block + 0.087 * parry,
-        -0.459 + 0.102 * block - 0.179 * parry,
+        0.25 + 0.266 * parry - 0.124 * intercept - 0.057 * catchBlade,
+        0.373 + 0.024 * weight + 0.085 * block + 0.147 * parry + 0.107 * intercept,
+        -0.459 + 0.126 * block - 0.151 * parry - 0.195 * intercept - 0.075 * catchBlade,
       ),
       brace,
     )
     target.lerp(temp.set(0.62, 0.241, 0.212), hurt)
-    target.lerp(temp.set(0.347, 0.047, -0.444), tuck)
+    target.lerp(temp.set(0.439, 0.08, -0.31), land * 0.84)
+    target.lerp(temp.set(0.337, 0.061 + 0.06 * rollX, -0.43), tuck)
     target.lerp(temp.set(0.394, 0.048, -0.158), death)
     other.lerp(temp.set(-0.123, 0.63, -0.448), heal)
-    other.lerp(temp.set(-0.302 - 0.109 * parry, 0.398 + 0.051 * block, -0.327), brace)
-    other.lerp(temp.set(-0.327, 0.138, -0.51), tuck)
+    other.lerp(temp.set(-0.241 - 0.209 * parry, 0.323 + 0.101 * block, -0.383 + 0.44 * parry), brace)
+    other.lerp(temp.set(-0.264, 0.28, -0.608), push)
+    other.lerp(temp.set(-0.315 + 0.174 * rollX, -0.208, -0.411), land)
+    other.lerp(temp.set(-0.313, 0.144 - 0.118 * rollX, -0.507), tuck)
     other.lerp(temp.set(-0.321, 0.126, -0.362), death)
-    yaw = mix(yaw, -0.926 + 1.493 * parry - 0.215 * block, brace)
-    pitch = mix(pitch, 0.868 + 0.216 * block - 0.451 * parry, brace)
-    // Align the blade with the roll axis, away from the body and terrain.
+    yaw = mix(yaw, -0.984 + 1.958 * parry - 0.205 * block + 0.255 * intercept, brace)
+    pitch = mix(pitch, 0.873 + 0.183 * block - 0.434 * parry - 0.298 * intercept - 0.124 * catchBlade, brace)
+    wristBank = mix(wristBank, -0.66 + 0.51 * intercept - 0.69 * parry, brace)
+    // Keep the blade parallel to the rotation axis while the body is tucked.
+    // Unfold the arm only after the feet have started to take the weight.
     const sign = rollAxis.x > 0 ? 1 : -1
-    yaw = mix(yaw, Math.atan2(abs(rollAxis.x), -sign * rollAxis.z), tuck)
+    const align = dodging ? smooth(p, 0, 0.158) * (1 - smooth(p, 0.68, 0.945)) : 0
+    yaw = mix(yaw, Math.atan2(abs(rollAxis.x), -sign * rollAxis.z), align)
     yaw = mix(yaw, PI / 2, death)
-    pitch = mix(pitch, 0, tuck)
+    pitch = mix(pitch, 0, align)
     pitch = mix(pitch, -0.08, death)
+    wristBank = mix(wristBank, -0.613 * shoulder, align)
     right.place(target.applyQuaternion(inverse))
     const handY =
       hips.position.y + temp.copy(right.end.position).applyQuaternion(torso.quaternion).dot(localUp)
@@ -1832,24 +2094,28 @@ export function createKnight({ grain = metalGrain(), mantle = mantleMap() } = {}
         .multiplyScalar(sqrt(1 - floorLimit * floorLimit))
         .addScaledVector(localUp, floorLimit)
     }
+    xAxis.applyAxisAngle(axis, wristBank)
     zAxis.crossVectors(xAxis, axis).normalize()
     xAxis.crossVectors(axis, zAxis)
     orientation.makeBasis(xAxis, axis, zAxis)
     right.end.quaternion.setFromRotationMatrix(orientation).premultiply(inverse)
     other.applyQuaternion(inverse)
-    if (attacking && overhead) {
-      other.lerp(temp.copy(right.end.position).addScaledVector(axis.applyQuaternion(inverse), -0.185), strike)
+    if (grip > 0) {
+      other.lerp(temp.copy(right.end.position).addScaledVector(axis.applyQuaternion(inverse), -0.176), grip)
     }
     left.place(other)
     left.end.rotation.set(heal * 1.31 - drive * 0.51 - 0.128 * pump, -0.16 + pump * 0.192, 0.103)
+    if (grip) left.end.quaternion.slerp(right.end.quaternion, grip)
     flask.visible = heal > 0.02
     if (blendAge < blendDuration) {
       const remaining = 1 - smooth(blendAge, 0, blendDuration)
       for (const q of joints) {
         q.node.position.lerp(q.from, remaining)
-        q.node.quaternion.slerp(q.rot, remaining)
+        if (q.node !== right.end) q.node.quaternion.slerp(q.rot, remaining)
       }
     }
+    const maxRate = attacking && p >= 0.22 && p < 0.72 ? 0 : moving && guard > 0.08 ? 36 : 29
+    settleWrist(dt, reset, maxRate)
     if (tuck > 0 || (recoveringRoll && blendAge < blendDuration)) clearFloor(tuck)
     floor
       .copy(up)

@@ -42,7 +42,6 @@ let lastFrame = 0,
 const keys = new Set()
 const joy = { x: 0, y: 0, id: null, sprint: false }
 const controller = new GamepadInput()
-let guardUntil = 0
 let drag = null,
   guardTouch = false
 const input = { x: 0, z: 0, guard: false, sprint: false }
@@ -105,9 +104,9 @@ function syncSound() {
 syncSound()
 function qualityNote() {
   $('qualityNote').textContent = {
-      auto: 'Resolusi mengikuti performa perangkat. Bayangan bergerak mengikuti karakter.',
-      low: 'Bayangan sederhana dan partikel lebih sedikit. Pilih 30 FPS untuk menghemat daya.',
-      high: 'Detail logam dan bayangan dinamis dengan resolusi hingga 2,15 megapiksel.',
+    auto: 'Resolusi mengikuti performa perangkat. Bayangan bergerak mengikuti karakter.',
+    low: 'Bayangan sederhana dan partikel lebih sedikit. Pilih 30 FPS untuk menghemat daya.',
+    high: 'Detail logam dan bayangan dinamis dengan resolusi hingga 2,15 megapiksel.',
   }[settings.quality]
 }
 for (const k of ['quality', 'fps', 'music', 'sfx', 'sensitivity', 'shake']) {
@@ -137,11 +136,10 @@ function select(n, beep = true) {
 }
 function clearInput() {
   keys.clear()
-  guardUntil = 0
   guardTouch = false
   drag = null
   resetJoy()
-  if (battle) battle.pending = null
+  battle?.clearInput()
 }
 function show(next) {
   clearInput()
@@ -196,13 +194,11 @@ function emit(name, value) {
       sound.play(name)
       endTime = battle.time
       break
-    case 'ground':
-      sound.play('impact')
-      break
     default:
       sound.play(name)
       if (name === 'stagger') note('Kuda-kuda Vael runtuh', 1.65)
-      if (name === 'parry') note('Tangkisan sempurna')
+      if (name === 'parry') note('Tangkisan sempurna · Serang balik!', 0.55)
+      if (name === 'impact' && battle.p.riposte) note('Serangan balasan', 0.74)
       if (name === 'break') note('Pertahanan patah')
   }
 }
@@ -303,7 +299,7 @@ addEventListener('keydown', (e) => {
       return
     }
     keys.add(code)
-    if (code === 'KeyF' && !e.repeat) guardUntil = battle.time + 0.075
+    if (code === 'KeyF' && !e.repeat) battle.request('guard')
     if (actions[code]) {
       e.preventDefault()
       if (!e.repeat) requestAction(actions[code])
@@ -376,7 +372,7 @@ addEventListener('pointerdown', (e) => {
   if (button) {
     if (button.dataset.act === 'guard') {
       guardTouch = e.pointerId
-      guardUntil = battle.time + 0.075
+      battle.request('guard')
     } else requestAction(button.dataset.act)
   } else if (e.pointerType === 'touch' && e.clientX < innerWidth * 0.45) {
     if (joy.id === null) beginJoy(e)
@@ -466,7 +462,7 @@ function getInput(dt) {
   const vertical = keys.has('ArrowDown') - keys.has('ArrowUp')
   if (battle.lock && (horizontal || vertical)) battle.request('lock')
   if (!battle.lock) world.orbit((horizontal + pad.lookX) * dt * 470, (vertical + pad.lookY) * dt * 390)
-  input.guard = keys.has('KeyF') || guardTouch !== false || pad.guard || battle.time < guardUntil
+  input.guard = keys.has('KeyF') || guardTouch !== false || pad.guard
   input.sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') || joy.sprint || pad.sprint
 }
 function meter(id, val) {
