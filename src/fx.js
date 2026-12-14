@@ -8,7 +8,7 @@ const glow = {
   vertexColors: true,
 }
 
-// All three ribbons use the same unlit, fading strip geometry.
+// Both trails use the same unlit, fading strip geometry.
 function strip(scene, w, h, tint) {
   const geo = new THREE.PlaneGeometry(1, 1, w, h)
   const pos = geo.attributes.position.setUsage(THREE.DynamicDrawUsage)
@@ -25,17 +25,33 @@ function strip(scene, w, h, tint) {
   return { mesh, pos, rgba }
 }
 
+// Interpolate between actual wrist positions, keeping the blade at its full
+// length around bends. At 30 Hz the tip can travel a metre in a single frame.
 function bladeTrail(scene, actor, tint, lifetime) {
-  const count = 14
-  const { mesh, pos, rgba } = strip(scene, 4, count - 1, tint)
+  const count = 14,
+    subdivisions = 5
+  const { mesh, pos, rgba } = strip(scene, 4, (count - 1) * subdivisions, tint)
   const rows = Array.from({ length: count }, () => ({
     base: new THREE.Vector3(),
     tip: new THREE.Vector3(),
     t: -1,
   }))
-  const spans = [0, 0.57, 0.94, 0.992, 1.04],
-    brightness = [0, 0.22, 0.49, 1, 0]
-  const v = new THREE.Vector3()
+  const spans = [0, 0.57, 0.934, 0.989, 1.035],
+    brightness = [0, 0.135, 0.48, 1, 0]
+  const base = new THREE.Vector3(),
+    tip = new THREE.Vector3(),
+    v = new THREE.Vector3()
+  function sample(target, a, b, c, d, f) {
+    const u = 1 - f,
+      bend = 0.5 * f * u,
+      mix = f * f * (3 - 2 * f)
+    target
+      .copy(b)
+      .multiplyScalar(1 - mix + bend * f)
+      .addScaledVector(c, mix + bend * u)
+      .addScaledVector(a, -bend * u)
+      .addScaledVector(d, -bend * f)
+  }
   return (t, active) => {
     if (t < 0) for (const row of rows) row.t = -1
     if (active && rows[0].t !== t) {
@@ -46,13 +62,25 @@ function bladeTrail(scene, actor, tint, lifetime) {
       rows.unshift(row)
     }
     let n = 0
-    for (const row of rows) {
-      const fade = 1 - (t - row.t) / lifetime
-      if (row.t < 0 || fade <= 0) break
-      for (let j = 0; j < spans.length; j++) {
-        v.lerpVectors(row.base, row.tip, spans[j])
-        pos.setXYZ(n, v.x, v.y, v.z)
-        rgba.setXYZW(n++, 1, 1, 1, fade * fade * brightness[j])
+    const length = rows[0].tip.distanceTo(rows[0].base)
+    for (let i = 0; i < count - 1; i++) {
+      const b = rows[i],
+        c = rows[i + 1]
+      if (c.t < 0 || t - b.t >= lifetime || b.t - c.t > 0.105) break
+      const a = rows[i - 1] ?? b
+      const d = rows[i + 2]?.t >= 0 ? rows[i + 2] : c
+      const steps = THREE.MathUtils.clamp(Math.ceil(b.tip.distanceTo(c.tip) * 4), 1, subdivisions)
+      for (let k = i ? 1 : 0; k <= steps; k++) {
+        const f = k / steps
+        const fade = Math.max(0, 1 - (t - b.t + (b.t - c.t) * f) / lifetime)
+        sample(base, a.base, b.base, c.base, d.base, f)
+        sample(tip, a.tip, b.tip, c.tip, d.tip, f)
+        tip.sub(base).setLength(length).add(base)
+        for (let j = 0; j < spans.length; j++) {
+          v.lerpVectors(base, tip, spans[j])
+          pos.setXYZ(n, v.x, v.y, v.z)
+          rgba.setXYZW(n++, 1, 1, 1, fade * fade * brightness[j])
+        }
       }
     }
     mesh.visible = n >= 10
@@ -63,27 +91,75 @@ function bladeTrail(scene, actor, tint, lifetime) {
   }
 }
 
-function novaRing(scene) {
-  const { mesh, pos, rgba } = strip(scene, 96, 5, 0xffffff)
-  const offset = [-1.4, -0.42, -0.13, 0, 0.1, 0.43]
-  const opacity = [0, 0.27, 0.45, 1, 0.72, 0]
-  const height = [0.06, 0.11, 0.2, 0.14, 0.07, 0.05]
-  return (t, wave) => {
+// The crest tracks the simulation radius. A pair of scrolling noise samples
+// pulls wisps off it without changing the visible leading edge of the dodge.
+function novaRing(scene, clouds) {
+  const sections = 192
+  const profile = [
+    [-1.72, 0.026],
+    [-0.51, 0.073],
+    [-0.19, 0.132],
+    [-0.48, 0.94],
+    [-0.04, 0.081],
+    [0.09, 0.045],
+    [0.58, 0.026],
+  ]
+  const geo = new THREE.PlaneGeometry(1, 1, sections, profile.length - 1)
+  for (let j = 0; j < profile.length; j++) {
+    const [offset, height] = profile[j]
+    for (let i = 0; i <= sections; i++) {
+      const a = (i * Math.PI * 2) / sections,
+        k = j * (sections + 1) + i
+      geo.attributes.position.setXYZ(k, Math.sin(a), height, Math.cos(a))
+      geo.attributes.uv.setXY(k, i / sections, offset)
+    }
+  }
+  const material = new THREE.ShaderMaterial({
+    uniforms: { clouds, time: { value: 0 }, radius: { value: 0 } },
+    side: THREE.DoubleSide,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexShader: `
+      uniform float radius;
+      varying vec3 field;
+      void main(){
+        vec3 p=position;
+        p.xz *= max(0.,radius+uv.y);
+        field=vec3(uv,p.y);
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D clouds;
+      uniform float time, radius;
+      varying vec3 field;
+      void main(){
+        float h=field.z, x=field.y;
+        vec2 flow=vec2(field.x*11.,h*.37-time*.77);
+        vec4 curl=texture2D(clouds,flow+vec2(time*.13,0.));
+        vec4 fire=texture2D(clouds,flow*2. + .21*curl.rb);
+        float fuel=.47*curl.r + .36*fire.g + .17*fire.b;
+        float flame=smoothstep(.21,.43,fuel-h*.65) * (1.-smoothstep(.5,.9,h));
+        float glow=exp(-abs(x)*2.85);
+        float base=exp(-abs(x)*6.7)*exp(-h*4.5);
+        float fade=smoothstep(-1.72,-.45,x)*(1.-smoothstep(.10,.58,x));
+        float heat=glow*(.14+flame*.87)+base;
+        vec3 rgb=vec3(1.,.12,.009)*heat + vec3(.76,.62,.16)*base*flame;
+        gl_FragColor=vec4(rgb,fade*(1.-smoothstep(18.,20.,radius)));
+      }
+    `,
+  })
+  material.forceSinglePass = true
+  const mesh = new THREE.Mesh(geo, material)
+  mesh.frustumCulled = mesh.visible = false
+  scene.add(mesh)
+  return (time, wave) => {
     mesh.visible = Boolean(wave)
     if (!wave) return
     mesh.position.set(wave.x, 0, wave.z)
-    mesh.material.opacity = Math.min(1, (20 - wave.r) / 2)
-    for (let i = 0; i <= 96; i++) {
-      const a = (i * Math.PI) / 48
-      const flicker = Math.sin(29 * a + 12 * t) * 0.5 + 0.5
-      for (let j = 0; j < 6; j++) {
-        const r = Math.max(0, wave.r + offset[j]),
-          k = j * 97 + i
-        pos.setXYZ(k, r * Math.sin(a), height[j] + (j === 2 ? flicker * 0.34 : 0), r * Math.cos(a))
-        rgba.setXYZW(k, 1, j === 3 ? 0.62 : 0.082, 0.014, opacity[j])
-      }
-    }
-    pos.needsUpdate = rgba.needsUpdate = true
+    material.uniforms.time.value = time
+    material.uniforms.radius.value = wave.r
   }
 }
 
@@ -166,11 +242,106 @@ function sparks(scene) {
   return { burst, tick }
 }
 
-export function createFX(scene, knight, warden) {
+// Small plumes of ash mark weight transfers. Every puff drifts away from
+// its original contact point in world space, including during a camera turn.
+function floorDust(scene, clouds) {
+  const pool = Array.from({ length: 36 }, () => ({ x: 0, z: 0, dx: 0, dz: 0, age: 1, duration: 0, size: 0 }))
+  let cursor = 0
+  const geo = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(1, 1))
+  const loc = new THREE.InstancedBufferAttribute(new Float32Array(pool.length * 4), 4)
+  const tint = new THREE.InstancedBufferAttribute(new Float32Array(pool.length * 2), 2)
+  geo.setAttribute('particle', loc.setUsage(THREE.DynamicDrawUsage))
+  geo.setAttribute('life', tint.setUsage(THREE.DynamicDrawUsage))
+  const material = new THREE.ShaderMaterial({
+    uniforms: { clouds },
+    transparent: true,
+    depthWrite: false,
+    vertexShader: `
+      attribute vec4 particle;
+      attribute vec2 life;
+      varying vec2 vUv, progress;
+      void main() {
+        vec4 p = modelViewMatrix * vec4(particle.xyz,1.);
+        p.xy += position.xy * particle.w * vec2(1.,.61);
+        vUv = uv;
+        progress = life;
+        gl_Position = projectionMatrix * p;
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D clouds;
+      varying vec2 vUv, progress;
+      void main() {
+        vec2 p = vUv*2.-1.;
+        vec2 uv = vUv * .31 + vec2(progress.y, -.1 * progress.x);
+        float curl = texture2D(clouds, uv).a;
+        float falloff = max(0.,1. - dot(p,p));
+        float opacity = smoothstep(0.,.09,progress.x) * (1.-progress.x);
+        gl_FragColor = vec4(.34,.227,.132, .52 * curl * falloff * opacity);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  })
+  const mesh = new THREE.Mesh(geo, material)
+  mesh.visible = mesh.frustumCulled = false
+  scene.add(mesh)
+  function burst(name, { p, b }) {
+    const step = name === 'step',
+      dodge = name === 'dodge',
+      slam = name === 'ground'
+    if (!step && !dodge && !slam && name !== 'nova') return
+    if (step && p.speed < 0.31) return
+    const actor = step || dodge ? p : b
+    const size = step ? 0.21 + 0.31 * p.speed : dodge ? 0.77 : 1.36
+    const foot = step ? (Math.floor(p.gait / Math.PI) % 2 ? -0.17 : 0.17) : 0
+    const distance = slam ? 4.8 : 0
+    const x = actor.x + Math.cos(actor.yaw) * foot - Math.sin(actor.yaw) * distance
+    const z = actor.z - Math.sin(actor.yaw) * foot - Math.cos(actor.yaw) * distance
+    const n = step ? 3 : dodge ? 6 : 18
+    for (let i = 0; i < n; i++) {
+      const s = pool[cursor++ % pool.length]
+      const a = ((i + Math.random()) * Math.PI * 2) / n
+      s.dx = Math.cos(a) * size * (step ? 0.38 : 0.81)
+      s.dz = Math.sin(a) * size * (step ? 0.38 : 0.81)
+      s.x = x + s.dx * 0.26
+      s.z = z + s.dz * 0.26
+      s.size = size * (0.7 + Math.random() * 0.6)
+      s.age = 0
+      s.duration = 0.26 + s.size * 0.32
+    }
+  }
+  function tick(dt) {
+    let n = 0
+    for (const s of pool) {
+      if (s.age >= s.duration || (s.age += dt) >= s.duration) continue
+      const f = s.age / s.duration,
+        r = f * (2 - f)
+      const w = s.size * (0.42 + 0.84 * r)
+      loc.setXYZW(n, s.x + s.dx * r - s.age * 0.25, 0.024 + w * (0.08 + 0.28 * f), s.z + s.dz * r, w)
+      tint.setXY(n++, f, s.x + s.z)
+    }
+    geo.instanceCount = n
+    mesh.visible = n > 0
+    if (n) loc.needsUpdate = tint.needsUpdate = true
+  }
+  return { burst, tick }
+}
+
+export function createFX(scene, knight, warden, clouds) {
   const hero = bladeTrail(scene, knight, 0xffe5a8, 0.123)
   const boss = bladeTrail(scene, warden, 0xff6728, 0.189)
-  const ring = novaRing(scene)
-  const { burst, tick } = sparks(scene)
+  const ring = novaRing(scene, clouds)
+  const fire = sparks(scene),
+    dust = floorDust(scene, clouds)
+  function burst(name, battle) {
+    fire.burst(name, battle)
+    dust.burst(name, battle)
+  }
+  function tick(dt) {
+    fire.tick(dt)
+    dust.tick(dt)
+  }
   function update(time, dt, { p, b, wave, time: t }) {
     const contact = p.action === 'heavy' ? 0.57 : 0.44
     hero(t, (p.action === 'attack' || p.action === 'heavy') && Math.abs(p.progress - contact) <= 0.185)

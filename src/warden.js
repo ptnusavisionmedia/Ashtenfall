@@ -9,13 +9,13 @@ const ease = (a, b, x) => THREE.MathUtils.smoothstep(x, a, b)
 
 // A tile of hammered metal and a radial falloff for the embers.
 function surface(size, pixel) {
-  const bytes = new Uint8Array(size * size * 4)
+  const bytes = new Uint8ClampedArray(size * size * 4)
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       bytes.set(pixel(x / size, y / size), (y * size + x) * 4)
     }
   }
-  const texture = new THREE.DataTexture(bytes, size, size)
+  const texture = new THREE.DataTexture(new Uint8Array(bytes.buffer), size, size)
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping
   texture.magFilter = THREE.LinearFilter
   texture.minFilter = THREE.LinearMipmapLinearFilter
@@ -29,22 +29,59 @@ export function createWarden() {
   root.name = 'Vael'
   let seed = 6271
   const random = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296
-  const patina = surface(128, (u, v) => {
-    const grain = sin(25.133 * u + 2 * sin(18.85 * v)) * sin(31.416 * v + 2 * sin(6.283 * u))
-    const n = 193 + grain * 34 + 42 * random() - (random() < 0.04 ? 70 : 0)
-    return [n, n, n, 255]
+  const size = 384
+  // The first quarter of this tile is engraved. The remaining rows cover
+  // the burnished surfaces with layered stains, tool marks and pitting.
+  const patina = surface(size, (u, v) => {
+    const grain = sin(37.7 * u + 2 * sin(18.85 * v)) * sin(43.98 * v + 2 * sin(6.283 * u))
+    const tarnish = max(0, sin(88 * u + cos(77 * v)) * cos(52 * v + sin(132 * u)) + 0.25 * grain)
+    const hammer = sin(201 * u + 3 * cos(118 * v)) * cos(183 * v + 2 * sin(137 * u))
+    const pits = random() < 0.054 ? 83 : 0
+    const n = 197 + grain * 28 + hammer * 17 + 37 * random() - pits - tarnish * 67
+    if (v < 0.25) {
+      const a = Math.abs(((u * 8) % 1) * 2 - 1),
+        b = v * 4
+      const arc = Math.abs(Math.hypot((a - 0.55) * 0.78, b - 0.422) - 0.225)
+      const lance = Math.abs(a - 0.138 * sin(PI * b) ** 3)
+      const groove = min(arc, lance, Math.abs(b - 0.104), Math.abs(b - 0.921), Math.abs(a - 0.84 * b * b))
+      if (groove < 0.023) return [min(255, n * 1.33), n * 0.94, n * 0.596, 255]
+      if (groove < 0.048) return [n * 0.47, n * 0.38, n * 0.322, 255]
+    }
+    return [
+      THREE.MathUtils.clamp(n + tarnish * 17, 0, 255),
+      THREE.MathUtils.clamp(n, 0, 255),
+      THREE.MathUtils.clamp(n - tarnish * 21, 0, 255),
+      255,
+    ]
   })
+  const pixels = patina.image.data
+  for (let i = 0; i < 1860; i++) {
+    const x = random() * size,
+      y = random() * size
+    const length = 2 + random() ** 3 * 29,
+      angle = (random() - 0.5) * 1.667
+    const scratch = random() < 0.68 ? 0.47 : 1.41
+    for (let j = 0; j < length; j++) {
+      const col = Math.floor(x + j * cos(angle)) % size
+      const row = Math.floor(y + size + j * sin(angle)) % size
+      const index = (row * size + col) * 4
+      for (let k = index; k < index + 3; k++) pixels[k] = min(255, pixels[k] * scratch)
+    }
+  }
+  patina.colorSpace = THREE.SRGBColorSpace
+  patina.anisotropy = 4
   const haze = surface(64, (u, v) => {
     const r = max(0, 1 - Math.hypot(u - 0.5, v - 0.5) * 2)
     return [255, 255, 255, 255 * r ** 2.8]
   })
   const metal = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    metalness: 0.54,
-    roughness: 0.44,
+    metalness: 0.688,
+    roughness: 0.584,
+    roughnessMap: patina,
     map: patina,
     bumpMap: patina,
-    bumpScale: 0.0019,
+    bumpScale: 0.007,
     side: THREE.DoubleSide,
   })
   const furnace = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })
@@ -54,18 +91,18 @@ export function createWarden() {
     roughness: 0.94,
     vertexColors: true,
   })
-  const iron = 0x364051,
-    shadow = 0x191d28,
-    silver = 0x828795
-  const gold = 0xdcab60,
-    bronze = 0x946039,
+  const iron = 0x616165,
+    shadow = 0x302e30,
+    silver = 0x9c9e9c
+  const gold = 0xd5b077,
+    bronze = 0x986c43,
     black = 0x090a0d
   const fire = 0xff680b,
     hot = 0xffd271,
     ash = 0xb22d09
-  const velvet = 0x174042,
+  const velvet = 0x264449,
     hem = 0x946739,
-    folds = 0x0e2229
+    folds = 0x1c2b2d
   const part = (parent, x = 0, y = 0, z = 0) => {
     const g = new THREE.Group()
     parent.add(g)
@@ -75,7 +112,7 @@ export function createWarden() {
 
   // Collect all the plates, inlays, rivets and spikes into one mesh per joint and material.
   const batches = new Map()
-  function patch(joint, color, a, b, c, d) {
+  function batch(joint, color) {
     const mat =
       color === fire || color === hot || color === ash
         ? furnace
@@ -85,78 +122,135 @@ export function createWarden() {
     if (!batches.has(joint)) batches.set(joint, new Map())
     const group = batches.get(joint)
     if (!group.has(mat)) group.set(mat, { p: [], co: [], uv: [], idx: [] })
-    const { p, co, uv, idx } = group.get(mat)
-    const i = p.length / 3
-    const tint = new THREE.Color(color).multiplyScalar(0.78 + 0.29 * random())
-    for (const v of [a, b, c, d]) {
-      p.push(v.x, v.y, v.z)
-      co.push(tint.r, tint.g, tint.b)
-      uv.push(v.x * 1.13 + v.z * 0.7, v.y * 1.13 - v.z * 0.8)
-    }
-    if (!b.equals(c)) idx.push(i, i + 1, i + 2)
-    if (!d.equals(a)) idx.push(i, i + 2, i + 3)
+    return group.get(mat)
   }
-  function join(joint, color, a, b) {
-    for (let i = 0; i < a.length; i++) {
-      const j = (i + 1) % a.length
-      patch(joint, color, a[i], b[i], b[j], a[j])
+  function vertex(buffer, v, tint, texY = 0.34 + 0.158 * v.y) {
+    buffer.p.push(v.x, v.y, v.z)
+    buffer.co.push(tint.r, tint.g, tint.b)
+    buffer.uv.push(v.x * 0.74 + v.z * 0.49, texY)
+  }
+  function patch(node, color, a, b, c, d) {
+    const buffer = batch(node, color)
+    const i = buffer.p.length / 3
+    const tint = new THREE.Color(color)
+    for (const v of [a, b, c, d]) vertex(buffer, v, tint)
+    buffer.idx.push(i, i + 1, i + 2, i, i + 2, i + 3)
+  }
+  // Share vertices along a curved surface but keep separate rolled edges sharp.
+  function skin(node, color, rings, closed = true, engraved = false) {
+    const buffer = batch(node, color)
+    const sides = rings[0].length
+    const tint = new THREE.Color(color).multiplyScalar(0.92 + 0.1 * random())
+    let y0 = Infinity,
+      y1 = -Infinity
+    for (const ring of rings)
+      for (const v of ring) {
+        y0 = min(y0, v.y - v.z * 0.28)
+        y1 = max(y1, v.y - v.z * 0.28)
+      }
+    const scale = min(0.71, 0.655 / (y1 - y0))
+    const origin = 0.294 + random() * (0.66 - (y1 - y0) * scale)
+    for (let j = 0; j < rings.length; j++) {
+      const start = buffer.p.length / 3
+      for (let i = 0; i < sides; i++) {
+        const v = rings[j][i]
+        const texY = engraved
+          ? 0.013 + (0.226 * j) / (rings.length - 1)
+          : origin + (v.y - v.z * 0.28 - y0) * scale
+        vertex(buffer, v, tint, texY)
+        if (!j || (!closed && !i)) continue
+        const a = start + i,
+          b = start + ((i + sides - 1) % sides)
+        buffer.idx.push(b - sides, b, a, b - sides, a, a - sides)
+      }
     }
   }
-  // Horizontal sections described by height, radii, offset and a pointed front edge.
-  function plate(joint, color, rows, sides = 12) {
-    let last
-    for (const [y, rx, rz, x = 0, z = 0, point = 0, flare = 0] of rows) {
-      const ring = Array.from({ length: sides }, (_, i) => {
-        const a = (i * PI * 2) / sides
-        return V(x + rx * sin(a), y + point * max(0, cos(a)) ** 3 + flare * sin(a), z - rz * cos(a))
-      })
-      if (last) join(joint, color, last, ring)
-      last = ring
-    }
+  // Loft sections of plate. The last three fields control the pointed front
+  // lip, the swept shoulder line and the depth of the fluting.
+  function plate(node, color, rows, sides = 20, engraved = false) {
+    const rings = rows.map(([y, rx, rz, x = 0, z = 0, point = 0, flare = 0, flute = 0]) =>
+      Array.from({ length: sides }, (_, i) => {
+        const a = (i * 2 * PI) / sides
+        const r = 1 + flute * cos(8 * a)
+        return V(x + rx * r * sin(a), y + point * max(0, cos(a)) ** 3 + flare * sin(a), z - rz * r * cos(a))
+      }),
+    )
+    skin(node, color, rings, true, engraved)
   }
-  // Bent, tapered castings rotated along a shared spine.
-  function cast(joint, color, rows, sides = 6) {
+  // Parallel-transported cross sections keep ridges continuous around bends.
+  function cast(node, color, rows, sides = 6, subdivisions = 1, flat = 1, ridge = 0) {
     const points = rows.map(([x, y, z]) => V(x, y, z))
-    const axis = points.at(-1).clone().sub(points[0]).normalize()
+    const curve = new THREE.CatmullRomCurve3(points, false, 'catmullrom', 0.5)
+    const slices = (rows.length - 1) * subdivisions
+    const tangent = curve.getTangent(0)
     const side = V()
-      .crossVectors(axis, Math.abs(axis.z) > 0.9 ? up : V(0, 0, 1))
+      .crossVectors(tangent, Math.abs(tangent.z) > 0.93 ? up : V(0, 0, 1))
       .normalize()
-    const across = V().crossVectors(axis, side)
-    let last
-    points.forEach((p, k) => {
-      const r = rows[k][3] || 0.0001
-      const ring = Array.from({ length: sides }, (_, i) => {
-        const a = (i * PI * 2) / sides
-        return p
-          .clone()
-          .addScaledVector(side, r * sin(a))
-          .addScaledVector(across, r * cos(a))
-      })
-      if (last) join(joint, color, last, ring)
-      last = ring
-    })
+    const rings = []
+    for (let i = 0; i <= slices; i++) {
+      const t = i / slices,
+        j = min(rows.length - 2, Math.floor(i / subdivisions))
+      const pos = curve.getPoint(t)
+      curve.getTangent(t, tangent)
+      side.addScaledVector(tangent, -side.dot(tangent)).normalize()
+      const across = V().crossVectors(tangent, side)
+      const radius = mix(rows[j][3] || 0.0001, rows[j + 1][3] || 0.0001, i / subdivisions - j)
+      rings.push(
+        Array.from({ length: sides }, (_, k) => {
+          const a = (2 * PI * k) / sides
+          const r = radius * (1 + ridge * (cos(a * 6) + 0.45 * cos(t * 87)))
+          return pos
+            .clone()
+            .addScaledVector(side, r * sin(a))
+            .addScaledVector(across, flat * r * cos(a))
+        }),
+      )
+    }
+    skin(node, color, rings)
   }
-  function stud(joint, color, x, y, z, r, length = r * 1.2) {
+  function oval(node, color, x, y, z, w, h, depth, sides = 10, bands = 5) {
     plate(
-      joint,
+      node,
       color,
-      [
-        [y - length, 0, 0, x, z],
-        [y, r, r, x, z],
-        [y + length, 0, 0, x, z],
-      ],
-      6,
+      Array.from({ length: bands + 1 }, (_, k) => {
+        const a = (k * PI) / bands
+        return [y - h * cos(a), w * sin(a), depth * sin(a), x, z]
+      }),
+      sides,
     )
   }
-  function disc(joint, color, x, y, z, r, width, sides = 24) {
-    const ring = (size, dz) =>
-      Array.from({ length: sides }, (_, i) =>
-        V(x + sin((i * 2 * PI) / sides) * size, y + cos((i * 2 * PI) / sides) * size, z + dz),
-      )
-    const middle = ring(r, -width)
-    join(joint, color, ring(r + width, 0), middle)
-    join(joint, color, middle, ring(max(0.0001, r - width), 0))
+  function stud(node, color, x, y, z, r, length = r * 1.2) {
+    oval(node, color, x, y, z, r, length, r, 6, 3)
   }
+  function disc(node, color, x, y, z, r, width, sides = 32, stretch = 1) {
+    skin(
+      node,
+      color,
+      [0, PI / 4, PI / 2, PI * 0.75, PI].map((angle) =>
+        Array.from({ length: sides }, (_, i) => {
+          const a = (i * 2 * PI) / sides,
+            radius = r + width * cos(angle)
+          return V(x + sin(a) * radius, y + cos(a) * radius * stretch, z - width * sin(angle))
+        }),
+      ),
+    )
+  }
+  function leaf(node, s, x, y, z, w, h, color = gold) {
+    cast(
+      node,
+      color,
+      [
+        [s * x, y, z],
+        [s * (x + w * 0.36), y + h * 0.38, z - 0.019, 0.029],
+        [s * (x + w * 0.8), y + h * 0.68, z + 0.012, 0.018],
+        [s * (x + w), y + h, z + 0.05],
+      ],
+      5,
+      2,
+      0.51,
+    )
+  }
+
   function halo(joint, x, y, z, size, color = 0xff4b0b) {
     const sprite = new THREE.Sprite(
       new THREE.SpriteMaterial({
@@ -179,219 +273,506 @@ export function createWarden() {
   const legs = [],
     arms = [],
     pauldrons = []
+  // Fitted cuirass over a leather doublet. Each articulated lame tucks
+  // under the bevel above it, following the taper from breastplate to waist.
   plate(body, shadow, [
-    [-0.18, 0.22, 0.22],
-    [0.1, 0.54, 0.37],
-    [0.66, 0.44, 0.31],
-    [1.2, 0.72, 0.42],
-    [1.49, 0.69, 0.32],
-    [1.65, 0.23, 0.25],
-    [1.92, 0.19, 0.17, 0, -0.08],
+    [-0.21, 0.37, 0.27],
+    [0.1, 0.5, 0.33],
+    [0.47, 0.42, 0.285],
+    [0.77, 0.52, 0.33],
+    [1.13, 0.69, 0.37],
+    [1.38, 0.74, 0.36],
+    [1.55, 0.48, 0.28],
+    [1.62, 0.236, 0.231],
+    [1.84, 0.184, 0.18, 0, -0.08],
   ])
   for (let i = 0; i < 4; i++) {
-    const h = 0.31 + 0.16 * i,
-      w = 0.45 + 0.044 * i
-    plate(body, iron, [
-      [h, w, 0.36, 0, 0, -0.11],
-      [h + 0.18, w + 0.04, 0.375, 0, 0, -0.04],
-    ])
-    plate(body, i === 0 ? gold : bronze, [
-      [h, w + 0.012, 0.375, 0, 0, -0.11],
-      [h + 0.032, w + 0.015, 0.38, 0, 0, -0.11],
-    ])
+    const h = 0.347 + 0.15 * i,
+      w = 0.435 + 0.032 * i,
+      d = 0.318 + 0.022 * i
+    plate(
+      body,
+      iron,
+      [
+        [h, w, d, 0, 0, -0.11],
+        [h + 0.029, w + 0.018, d + 0.023, 0, 0, -0.105],
+        [h + 0.1, w + 0.013, d + 0.017, 0, 0, -0.087],
+        [h + 0.18, w + 0.024, d, 0, 0, -0.064],
+      ],
+      24,
+    )
+    plate(
+      body,
+      bronze,
+      [
+        [h, w + 0.003, d + 0.003, 0, 0, -0.11],
+        [h + 0.023, w + 0.022, d + 0.023, 0, 0, -0.11],
+      ],
+      24,
+    )
   }
-  plate(body, iron, [
-    [0.86, 0.57, 0.39, 0, 0, -0.22],
-    [1.13, 0.82, 0.49],
-    [1.36, 0.86, 0.44],
-    [1.52, 0.65, 0.34, 0, 0, -0.12],
-    [1.56, 0.32, 0.3],
-  ])
-  plate(body, gold, [
-    [0.85, 0.59, 0.41, 0, 0, -0.22],
-    [0.9, 0.63, 0.43, 0, 0, -0.2],
-  ])
-  // Raised gorget framing the mask.
-  plate(body, shadow, [
-    [1.49, 0.52, 0.38],
-    [1.77, 0.43, 0.38, 0, 0, -0.27],
-    [1.85, 0.5, 0.42, 0, 0, -0.31],
-  ])
-  plate(body, gold, [
-    [1.81, 0.49, 0.42, 0, 0, -0.31],
-    [1.86, 0.52, 0.43, 0, 0, -0.31],
-  ])
+  plate(
+    body,
+    iron,
+    [
+      [0.79, 0.539, 0.378, 0, 0, -0.111],
+      [0.866, 0.601, 0.417, 0, 0, -0.14],
+      [0.99, 0.712, 0.454, 0, 0, -0.11],
+      [1.14, 0.768, 0.5, 0, 0, -0.052],
+      [1.296, 0.786, 0.483],
+      [1.413, 0.726, 0.409],
+      [1.493, 0.598, 0.347],
+      [1.543, 0.446, 0.282],
+      [1.557, 0.27, 0.25],
+    ],
+    32,
+  )
+  plate(
+    body,
+    gold,
+    [
+      [0.796, 0.539, 0.381, 0, 0, -0.126],
+      [0.822, 0.581, 0.41, 0, 0, -0.138],
+      [0.842, 0.591, 0.416, 0, 0, -0.142],
+    ],
+    28,
+  )
+  plate(
+    body,
+    velvet,
+    [
+      [1.432, 0.698, 0.374],
+      [1.565, 0.555, 0.385, 0, 0, -0.053, 0, 0.067],
+      [1.66, 0.355, 0.324, 0, 0, -0.082, 0, 0.068],
+      [1.765, 0.241, 0.25],
+    ],
+    32,
+  )
+  for (let i = 0; i < 2; i++) {
+    const h = 1.51 + i * 0.107,
+      r = 0.439 - 0.057 * i
+    plate(
+      body,
+      shadow,
+      [
+        [h, r + 0.094, 0.422, 0, 0, -0.126],
+        [h + 0.08, r, 0.386, 0, 0, -0.104],
+        [h + 0.19, r + 0.01, 0.365, 0, 0, -0.217],
+      ],
+      24,
+    )
+    plate(
+      body,
+      gold,
+      [
+        [h + 0.161, r + 0.01, 0.371, 0, 0, -0.202],
+        [h + 0.198, r + 0.027, 0.38, 0, 0, -0.216],
+      ],
+      24,
+    )
+  }
   for (const s of [-1, 1]) {
     for (let i = 0; i < 3; i++) {
-      const q = i * 0.12
-      cast(body, i === 0 ? gold : bronze, [
-        [s * 0.12, 0.84 + q, -0.47, 0.035],
-        [s * 0.47, 1.04 + q, -0.425, 0.067],
-        [s * 0.8, 1.18 + q, -0.21],
-      ])
-      cast(body, gold, [
-        [s * 0.095, 0.27 + q, -0.395, 0.01],
-        [s * 0.24, 0.41 + q, -0.355, 0.026],
-        [s * 0.42, 0.55 + q, -0.24],
-      ])
+      const q = i * 0.116
+      // Chased metal feathers framing the eclipse.
+      cast(
+        body,
+        i === 0 ? bronze : gold,
+        [
+          [s * 0.099, 0.805 + q, -0.466],
+          [s * 0.314, 0.917 + q, -0.475, 0.049],
+          [s * 0.538, 1.045 + q, -0.37, 0.036],
+          [s * 0.733, 1.236 + q, -0.185],
+        ],
+        6,
+        3,
+        0.59,
+      )
+      leaf(body, s, 0.258, 0.93 + q, -0.48, 0.14, 0.143, bronze)
+      cast(
+        body,
+        gold,
+        [
+          [s * 0.043, 0.266 + q, -0.356 - q * 0.14],
+          [s * 0.164, 0.391 + q, -0.339 - q * 0.14, 0.02],
+          [s * 0.345, 0.48 + q, -0.273, 0.022],
+          [s * 0.431, 0.56 + q, -0.206],
+        ],
+        5,
+        2,
+        0.76,
+      )
     }
+    cast(
+      body,
+      gold,
+      [
+        [s * 0.035, 0.242, -0.35],
+        [s * 0.052, 0.538, -0.389, 0.017],
+        [s * 0.029, 0.68, -0.439, 0.025],
+        [s * 0.21, 0.873, -0.486],
+      ],
+      5,
+      2,
+    )
+    for (let i = 0; i < 6; i++)
+      stud(body, gold, s * (0.148 + 0.065 * i), 0.759 + i * 0.043, -0.403 + i * 0.012, 0.016)
   }
-  disc(body, gold, 0, 1.13, -0.48, 0.24, 0.044)
-  disc(body, black, 0, 1.13, -0.53, 0.11, 0.11)
-  disc(body, hot, 0, 1.13, -0.55, 0.19, 0.024)
-  for (let i = 0; i < 16; i++) {
-    const a = (i * PI) / 8,
-      r = i % 4 === 0 ? 0.45 : i % 2 ? 0.3 : 0.35
+  disc(body, bronze, 0, 1.13, -0.497, 0.231, 0.052)
+  disc(body, gold, 0, 1.13, -0.544, 0.221, 0.016)
+  oval(body, black, 0, 1.13, -0.518, 0.219, 0.219, 0.107, 24, 8)
+  disc(body, hot, 0, 1.13, -0.575, 0.189, 0.014)
+  disc(body, fire, 0, 1.13, -0.597, 0.151, 0.006)
+  for (let i = 0; i < 20; i++) {
+    const a = (i * PI) / 10,
+      r = i % 5 === 0 ? 0.391 : i % 2 ? 0.304 : 0.348
     cast(
       body,
       i % 2 ? bronze : gold,
       [
-        [0.25 * sin(a), 1.13 + 0.25 * cos(a), -0.5, 0.04],
-        [r * sin(a), 1.13 + r * cos(a), -0.47],
+        [0.23 * sin(a), 1.13 + 0.23 * cos(a), -0.503, 0.026],
+        [0.27 * sin(a), 1.13 + 0.27 * cos(a), -0.527, 0.018],
+        [r * sin(a + 0.078), 1.13 + r * cos(a + 0.078), -0.445],
       ],
       4,
+      2,
     )
+    stud(body, gold, 0.238 * sin(a), 1.13 + 0.238 * cos(a), -0.546, 0.011)
   }
   const sealGlow = halo(body, 0, 1.13, -0.67, 1.3)
 
-  // The broken sun crown. A faceted, blind visor, split down the front by an ember seam.
-  plate(mask, black, [
-    [-0.11, 0.12, 0.15, 0, -0.11],
-    [0.23, 0.267, 0.27],
-    [0.51, 0.23, 0.25],
-    [0.61, 0, 0],
-  ])
-  plate(mask, iron, [
-    [-0.015, 0.17, 0.245, 0, -0.03, -0.108],
-    [0.18, 0.264, 0.315, 0, 0, -0.048],
-    [0.23, 0.275, 0.33, 0, 0, -0.05],
-  ])
-  plate(mask, bronze, [
-    [0.285, 0.28, 0.338, 0, 0, -0.04],
-    [0.4, 0.305, 0.331],
-    [0.55, 0.238, 0.26],
-    [0.67, 0, 0],
-  ])
-  plate(mask, gold, [
-    [0.273, 0.285, 0.35, 0, 0, -0.048],
-    [0.32, 0.302, 0.358, 0, 0, -0.03],
-  ])
-  for (let i = 0; i < 12; i++) {
-    const x = sin((i * PI) / 6),
-      z = -cos((i * PI) / 6)
-    const h = i % 2 ? 0.76 : 0.98
-    cast(mask, i % 2 ? bronze : gold, [
-      [x * 0.27, 0.34, z * 0.31, 0.08],
-      [x * 0.34, 0.52, z * 0.355, 0.067],
-      [x * 0.416, h, z * 0.43],
-    ])
-  }
+  // Funerary mask. Cross-sections specify jaw/cheek width, facial plane and
+  // the projecting nose bridge. The eyes are recessed beneath the brow.
+  plate(
+    mask,
+    shadow,
+    [
+      [-0.086, 0.135, 0.149],
+      [0.055, 0.229, 0.229],
+      [0.234, 0.269, 0.274],
+      [0.43, 0.246, 0.279],
+      [0.551, 0.187, 0.206],
+      [0.61, 0, 0],
+    ],
+    24,
+  )
+  const face = [
+    [-0.116, 0.059, 0.288, 0],
+    [-0.09, 0.123, 0.338, 0],
+    [-0.035, 0.166, 0.341, 0],
+    [0.008, 0.196, 0.327, 0],
+    [0.041, 0.201, 0.341, 0.002],
+    [0.076, 0.213, 0.332, 0.004],
+    [0.105, 0.219, 0.327, 0.039],
+    [0.127, 0.229, 0.326, 0.068],
+    [0.165, 0.239, 0.323, 0.041],
+    [0.197, 0.242, 0.307, 0.032],
+    [0.24, 0.24, 0.291, 0.032],
+    [0.288, 0.232, 0.303, 0.024],
+    [0.334, 0.227, 0.293, 0.017],
+    [0.39, 0.203, 0.29, 0.001],
+  ]
+  skin(
+    mask,
+    0x9f7954,
+    face.map(([y, w, depth, nose]) =>
+      Array.from({ length: 25 }, (_, i) => {
+        const u = i / 12 - 1
+        const cheek = Math.exp(-((Math.abs(u) - 0.64) ** 2) * 28 - (y - 0.16) ** 2 * 391)
+        return V(w * u, y, -depth + 0.152 * u * u - nose * Math.exp(-u * u * 64) - cheek * 0.024)
+      }),
+    ),
+    false,
+  )
   for (const s of [-1, 1]) {
-    cast(mask, hot, [
-      [0, 0.21, -0.328, 0.019],
-      [s * 0.119, 0.239, -0.303, 0.036],
-      [s * 0.245, 0.29, -0.14],
-    ])
-    for (let i = 1; i <= 3; i++) {
-      const x = 0.05 * i * s
-      cast(
-        mask,
-        bronze,
-        [
-          [x, 0.145 + i * 0.01, -0.328 + 0.023 * i, 0.014],
-          [x * 0.6, -0.093, -0.236],
-        ],
-        4,
-      )
-    }
     cast(
       mask,
-      iron,
+      black,
       [
-        [s * 0.195, 0.23, -0.046, 0.142],
-        [s * 0.46, 0.46, 0.03, 0.144],
-        [s * 0.63, 0.71, 0.13, 0.101],
-        [s * 0.684, 1.08, 0.21, 0.045],
-        [s * 0.57, 1.39, 0.315],
+        [s * 0.021, 0.205, -0.321],
+        [s * 0.095, 0.222, -0.298, 0.046],
+        [s * 0.163, 0.251, -0.255, 0.032],
+        [s * 0.214, 0.266, -0.183],
       ],
       8,
+      2,
+      0.48,
+    )
+    cast(
+      mask,
+      hot,
+      [
+        [s * 0.038, 0.204, -0.337],
+        [s * 0.105, 0.22, -0.32, 0.018],
+        [s * 0.157, 0.239, -0.283, 0.01],
+        [s * 0.179, 0.249, -0.258],
+      ],
+      6,
+      2,
     )
     cast(
       mask,
       gold,
       [
-        [s * 0.288, 0.3, -0.134, 0.056],
-        [s * 0.505, 0.48, -0.072, 0.064],
-        [s * 0.643, 0.717, 0.044, 0.043],
-        [s * 0.681, 1.08, 0.179, 0.022],
-        [s * 0.57, 1.39, 0.315],
+        [s * 0.006, 0.246, -0.326, 0.017],
+        [s * 0.096, 0.267, -0.319, 0.034],
+        [s * 0.183, 0.307, -0.253, 0.024],
+        [s * 0.241, 0.325, -0.143],
+      ],
+      7,
+      3,
+      0.65,
+    )
+    cast(
+      mask,
+      bronze,
+      [
+        [s * 0.034, 0.147, -0.339],
+        [s * 0.159, 0.174, -0.301, 0.026],
+        [s * 0.228, 0.24, -0.187, 0.023],
+        [s * 0.257, 0.302, -0.122],
+      ],
+      6,
+      3,
+    )
+    cast(
+      mask,
+      gold,
+      [
+        [s * 0.053, -0.094, -0.316],
+        [s * 0.148, 0.021, -0.278, 0.028],
+        [s * 0.22, 0.135, -0.189, 0.03],
+        [s * 0.267, 0.183, -0.05],
+      ],
+      6,
+      2,
+    )
+    cast(
+      mask,
+      black,
+      [
+        [0, 0.04, -0.35, 0.007],
+        [s * 0.048, 0.039, -0.339, 0.006],
+        [s * 0.09, 0.027, -0.31],
       ],
       5,
+      2,
+    )
+    cast(
+      mask,
+      bronze,
+      [
+        [s * 0.037, -0.102, -0.313],
+        [s * 0.062, -0.011, -0.331, 0.013],
+        [s * 0.112, 0.078, -0.296],
+      ],
+      5,
+      2,
+    )
+    // Ribbed horns curve out of the temples, with gilded ridges and curling tines.
+    cast(
+      mask,
+      0x493732,
+      [
+        [s * 0.179, 0.212, 0.025, 0.152],
+        [s * 0.378, 0.317, -0.024, 0.151],
+        [s * 0.619, 0.475, -0.06, 0.125],
+        [s * 0.724, 0.732, -0.016, 0.089],
+        [s * 0.705, 1.008, 0.109, 0.058],
+        [s * 0.582, 1.247, 0.268, 0.027],
+        [s * 0.614, 1.414, 0.349],
+      ],
+      18,
+      5,
+      0.923,
+      0.083,
+    )
+    cast(
+      mask,
+      gold,
+      [
+        [s * 0.262, 0.234, -0.099, 0.042],
+        [s * 0.437, 0.349, -0.172, 0.038],
+        [s * 0.631, 0.492, -0.177, 0.031],
+        [s * 0.73, 0.739, -0.095, 0.017],
+        [s * 0.703, 1.011, 0.057, 0.011],
+        [s * 0.584, 1.239, 0.241],
+      ],
+      6,
+      4,
+    )
+    cast(
+      mask,
+      bronze,
+      [
+        [s * 0.454, 0.384, 0.012, 0.092],
+        [s * 0.747, 0.476, 0.103, 0.075],
+        [s * 0.923, 0.698, 0.145, 0.029],
+        [s * 0.937, 0.916, 0.15],
+      ],
+      8,
+      4,
+    )
+    cast(
+      mask,
+      gold,
+      [
+        [s * 0.695, 0.791, 0.054, 0.073],
+        [s * 0.829, 0.934, 0.161, 0.041],
+        [s * 0.846, 1.172, 0.301],
+      ],
+      7,
+      4,
     )
     for (let i = 0; i < 3; i++) {
+      const x = s * (0.257 + i * 0.062),
+        y = 0.262 + 0.04 * i,
+        z = -0.023 * i
       cast(
         mask,
         i === 1 ? bronze : gold,
         [
-          [s * (0.43 + 0.084 * i), 0.461 + 0.17 * i, 0.082 + 0.055 * i, 0.075],
-          [s * (0.76 + 0.079 * i), 0.648 + 0.259 * i, 0.265 + 0.093 * i],
+          [x, y, z, 0.155],
+          [x + s * 0.026, y + 0.017, z - 0.004, 0.169],
+          [x + s * 0.047, y + 0.031, z - 0.009, 0.154],
         ],
-        5,
+        14,
       )
     }
   }
-  cast(mask, gold, [
-    [0, -0.125, -0.27],
-    [0, 0.18, -0.332, 0.037],
-    [0, 0.321, -0.35, 0.052],
-    [0, 0.581, -0.344],
-  ])
-  stud(mask, fire, 0, 0.401, -0.383, 0.035, 0.092)
-  const gaze = halo(mask, 0, 0.216, -0.38, 0.81, 0xff5b15)
-
-  plate(body, folds, [
-    [0.26, 0.47, 0.34],
-    [-0.39, 0.692, 0.442],
-    [-1.205, 0.852, 0.58, 0, 0.211, 0.382],
-  ])
-  plate(body, shadow, [
-    [0.08, 0.532, 0.365],
-    [0.298, 0.522, 0.361],
-  ])
-  for (const h of [0.08, 0.268])
-    plate(body, gold, [
-      [h, 0.543, 0.372],
-      [h + 0.033, 0.549, 0.374],
-    ])
-  stud(body, gold, 0, 0.16, -0.383, 0.139, 0.182)
-  stud(body, iron, 0, 0.16, -0.464, 0.085)
+  // Alternating fleurons and cabochons of the diadem.
+  plate(
+    mask,
+    bronze,
+    [
+      [0.291, 0.265, 0.329, 0, 0, -0.052],
+      [0.334, 0.293, 0.355, 0, 0, -0.05],
+      [0.437, 0.3, 0.345],
+      [0.468, 0.275, 0.302],
+    ],
+    28,
+    true,
+  )
+  for (const y of [0.322, 0.434])
+    plate(
+      mask,
+      gold,
+      [
+        [y, 0.301, 0.361, 0, 0, -0.031],
+        [y + 0.017, 0.309, 0.365, 0, 0, -0.028],
+        [y + 0.032, 0.293, 0.341, 0, 0, -0.031],
+      ],
+      28,
+    )
+  for (let i = 0; i < 12; i++) {
+    const a = (i * PI) / 6,
+      x = sin(a),
+      z = -cos(a)
+    const height = i === 0 ? 1.088 : i % 2 ? 0.729 : 0.91
+    const b = a + PI / 6,
+      mid = (a + b) * 0.5
+    cast(
+      mask,
+      gold,
+      [
+        [x * 0.325, 0.492, z * 0.367, 0.022],
+        [sin(mid) * 0.379, 0.589, -cos(mid) * 0.405, 0.018],
+        [sin(b) * 0.325, 0.492, -cos(b) * 0.367, 0.022],
+      ],
+      5,
+      3,
+    )
+    cast(
+      mask,
+      i % 2 ? bronze : gold,
+      [
+        [x * 0.276, 0.362, z * 0.32, 0.075],
+        [x * 0.315, 0.484, z * 0.367, 0.071],
+        [x * 0.373, 0.586, z * 0.399, 0.022],
+        [x * 0.396, height * 0.88, z * 0.391, 0.041],
+        [x * 0.427, height, z * 0.363],
+      ],
+      7,
+      2,
+    )
+    stud(mask, i === 0 ? fire : iron, x * 0.31, 0.373, z * 0.36, 0.036, 0.057)
+  }
   for (const s of [-1, 1]) {
-    for (let i = 0; i < 4; i++) {
-      const h = 0.108 - i * 0.175,
-        r = 0.33 + 0.044 * i
-      const x = (0.39 + 0.049 * i) * s
-      plate(
-        body,
-        iron,
-        [
-          [h + 0.042, r - 0.04, r, x, 0, -0.072],
-          [h - 0.22, r, r + 0.034, x, 0, -0.117],
-        ],
-        10,
-      )
-      plate(
-        body,
-        i === 3 ? gold : bronze,
-        [
-          [h - 0.183, r, r + 0.04, x, 0, -0.112],
-          [h - 0.221, r + 0.009, r + 0.043, x, 0, -0.117],
-        ],
-        10,
-      )
-    }
-    for (let i = 0; i <= 10; i++) {
-      const a = i / 10
-      stud(body, gold, s * (0.07 + a * 0.64), 0.107 - 0.24 * sin(PI * a), -0.411 - 0.082 * sin(PI * a), 0.039)
+    cast(
+      mask,
+      gold,
+      [
+        [0, 0.49, -0.403, 0.017],
+        [s * 0.093, 0.638, -0.409, 0.014],
+        [s * 0.053, 0.746, -0.405, 0.019],
+        [0, 0.983, -0.372],
+      ],
+      5,
+      3,
+    )
+    cast(
+      mask,
+      bronze,
+      [
+        [s * 0.22, 0.341, -0.251, 0.033],
+        [s * 0.154, 0.474, -0.357, 0.027],
+        [s * 0.038, 0.502, -0.409, 0.009],
+      ],
+      6,
+      2,
+    )
+  }
+  disc(mask, gold, 0, 0.533, -0.409, 0.057, 0.013, 14, 1.387)
+  stud(mask, fire, 0, 0.535, -0.416, 0.041, 0.06)
+  const gaze = halo(mask, 0, 0.221, -0.401, 0.62, 0xff5b15)
+
+  // The suspended skirt closes the gaps at the hip. The outer tassets
+  // are mounted on the moving thighs, so they follow each knee independently.
+  plate(
+    body,
+    folds,
+    [
+      [0.23, 0.48, 0.322],
+      [-0.19, 0.587, 0.377, 0, 0.064, 0, 0, 0.054],
+      [-0.52, 0.654, 0.408, 0, 0.089, 0, 0, 0.079],
+      [-1.08, 0.756, 0.538, 0, 0.224, 0.283, 0, 0.083],
+    ],
+    32,
+  )
+  plate(
+    body,
+    0x4b2f28,
+    [
+      [0.048, 0.538, 0.383],
+      [0.089, 0.562, 0.399],
+      [0.226, 0.529, 0.38],
+      [0.288, 0.504, 0.347],
+    ],
+    24,
+    true,
+  )
+  for (const h of [0.055, 0.239])
+    plate(
+      body,
+      bronze,
+      [
+        [h, 0.549, 0.387],
+        [h + 0.015, 0.57, 0.402],
+        [h + 0.029, 0.543, 0.385],
+      ],
+      24,
+    )
+  disc(body, gold, 0, 0.158, -0.415, 0.112, 0.025, 20, 1.113)
+  stud(body, iron, 0, 0.16, -0.437, 0.097, 0.127)
+  stud(body, gold, 0, 0.16, -0.498, 0.045, 0.059)
+  let fingers
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < 11; i++) {
+      const u = i / 10
+      const x = s * (0.107 + u * 0.524),
+        y = 0.116 - 0.198 * sin(PI * u),
+        z = -0.428 - 0.073 * sin(PI * u) + 0.157 * u * u
+      disc(body, i % 2 ? bronze : gold, x, y, z, 0.031, 0.01, 7, i % 2 ? 0.56 : 1.28)
     }
     const t = part(root),
       k = part(root),
@@ -401,185 +782,421 @@ export function createWarden() {
       t,
       shadow,
       [
-        [0, 0.206, 0.233],
-        [-0.42, 0.244, 0.25],
-        [-0.86, 0.167, 0.179],
+        [0.123, 0.211, 0.226],
+        [-0.081, 0.291, 0.313],
+        [-0.396, 0.261, 0.29],
+        [-0.631, 0.208, 0.225],
+        [-0.932, 0.174, 0.191],
       ],
-      10,
+      16,
+    )
+    for (let i = 0; i < 4; i++) {
+      const y = 0.087 - i * 0.146,
+        r = 0.314 + i * 0.009,
+        x = s * (0.021 + 0.019 * i)
+      plate(
+        t,
+        i % 2 ? iron : 0x38424c,
+        [
+          [y + 0.039, r - 0.061, r, x, 0, -0.05],
+          [y - 0.042, r, r + 0.039, x, 0, -0.061],
+          [y - 0.149, r + 0.017, r + 0.061, x, 0, -0.113, -s * 0.031],
+          [y - 0.184, r + 0.036, r + 0.069, x, 0, -0.124, -s * 0.039],
+        ],
+        16,
+        i === 3,
+      )
+      plate(
+        t,
+        i === 3 ? gold : bronze,
+        [
+          [y - 0.158, r + 0.034, r + 0.071, x, 0, -0.114, -s * 0.037],
+          [y - 0.185, r + 0.044, r + 0.078, x, 0, -0.125, -s * 0.039],
+        ],
+        16,
+      )
+      stud(t, gold, x + 0.195 * s, y - 0.108, -r - 0.002, 0.023)
+    }
+    cast(
+      t,
+      gold,
+      [
+        [s * 0.152, 0.023, -0.32],
+        [s * 0.145, -0.364, -0.373, 0.017],
+        [s * 0.119, -0.726, -0.436],
+      ],
+      5,
+      2,
     )
     plate(
       k,
       iron,
       [
-        [0.1, 0.136, 0.155],
-        [-0.16, 0.245, 0.259],
-        [-0.65, 0.134, 0.168],
-        [-0.86, 0.148, 0.182],
+        [0.125, 0.178, 0.214],
+        [-0.042, 0.214, 0.213],
+        [-0.2, 0.241, 0.25, 0, 0.019],
+        [-0.317, 0.239, 0.252, 0, 0.035],
+        [-0.564, 0.188, 0.204, 0, 0.018],
+        [-0.757, 0.154, 0.161],
+        [-0.886, 0.167, 0.189],
       ],
-      10,
+      16,
     )
-    stud(k, bronze, 0, 0, -0.131, 0.219, 0.331)
-    stud(k, iron, 0, 0, -0.186, 0.183, 0.296)
-    cast(k, gold, [
-      [0, 0.288, -0.26],
-      [0, 0, -0.365, 0.034],
-      [0, -0.235, -0.25, 0.027],
-      [0, -0.828, -0.2],
-    ])
-    for (const h of [-0.71, -0.805])
+    oval(k, shadow, 0, 0, -0.073, 0.241, 0.236, 0.226, 12, 6)
+    plate(
+      k,
+      iron,
+      [
+        [0.306, 0.031, 0.01, 0, -0.199],
+        [0.142, 0.205, 0.116, 0, -0.183],
+        [0.029, 0.242, 0.147, 0, -0.209],
+        [-0.117, 0.211, 0.138, 0, -0.169],
+        [-0.257, 0.093, 0.063, 0, -0.197],
+        [-0.311, 0, 0, 0, -0.2],
+      ],
+      14,
+      true,
+    )
+    for (const edge of [-1, 1]) {
+      cast(
+        k,
+        gold,
+        [
+          [0, 0.304, -0.213, 0.012],
+          [edge * 0.159, 0.179, -0.242, 0.024],
+          [edge * 0.239, 0.014, -0.223, 0.02],
+          [edge * 0.178, -0.135, -0.238, 0.018],
+          [0, -0.299, -0.229],
+        ],
+        5,
+        2,
+      )
+      cast(
+        k,
+        bronze,
+        [
+          [edge * 0.168, -0.16, -0.164],
+          [edge * 0.111, -0.379, -0.189, 0.021],
+          [edge * 0.067, -0.642, -0.162, 0.018],
+          [0, -0.804, -0.194],
+        ],
+        5,
+        2,
+      )
+      for (let j = 0; j < 3; j++)
+        stud(k, gold, edge * (0.12 - j * 0.019), -0.246 - j * 0.15, -0.194 + j * 0.012, 0.018)
+    }
+    cast(
+      k,
+      gold,
+      [
+        [0, 0.293, -0.218],
+        [0, 0.038, -0.349, 0.032],
+        [0, -0.178, -0.304, 0.025],
+        [0, -0.361, -0.232, 0.013],
+        [0, -0.828, -0.2],
+      ],
+      5,
+      2,
+    )
+    for (const h of [-0.695, -0.793])
       plate(
         k,
         bronze,
         [
-          [h, 0.172, 0.191],
-          [h - 0.038, 0.162, 0.204],
+          [h, 0.18, 0.194],
+          [h - 0.021, 0.186, 0.21],
+          [h - 0.045, 0.167, 0.194],
         ],
-        10,
+        14,
       )
+    // Laminated sabatons, rounded steel toes and leather soles.
     plate(
       foot,
       shadow,
       [
-        [0, 0.193, 0.37, 0, -0.114],
-        [0.13, 0.2, 0.38, 0, -0.12],
-        [0.276, 0.163, 0.21],
+        [0, 0.19, 0.358, 0, -0.115],
+        [0.049, 0.211, 0.389, 0, -0.112],
+        [0.112, 0.206, 0.388, 0, -0.113],
+        [0.182, 0.179, 0.31, 0, -0.036],
+        [0.288, 0.158, 0.201],
       ],
-      10,
+      18,
     )
     plate(
       foot,
       bronze,
       [
-        [0.037, 0.198, 0.381, 0, -0.114],
-        [0.073, 0.209, 0.39, 0, -0.125],
+        [0.046, 0.211, 0.392, 0, -0.114],
+        [0.083, 0.212, 0.39, 0, -0.116],
       ],
-      10,
+      16,
     )
-    for (let i = 0; i < 3; i++) {
-      const z = -0.124 - i * 0.095,
-        h = 0.24 - i * 0.037
+    for (let i = 0; i < 4; i++) {
+      const z = -0.095 - i * 0.076,
+        h = 0.276 - i * 0.034
       plate(
         foot,
-        i === 2 ? bronze : iron,
+        i === 3 ? bronze : iron,
         [
-          [h, 0.146, 0.16, 0, z + 0.069],
-          [h - 0.062, 0.211, 0.17, 0, z, -0.027],
+          [h, 0.13, 0.136, 0, z + 0.061],
+          [h - 0.021, 0.189, 0.161, 0, z + 0.021],
+          [h - 0.074, 0.208, 0.174, 0, z, -0.018],
         ],
-        8,
+        14,
       )
     }
 
-    // Layered pauldrons pivot separately so their swept-up spines do not follow the elbow.
-    const shoulder = part(body, 0.835 * s, 1.316, 0)
+    // Overlapping shoulder lames and a domed, chased shoulder cap.
+    const shoulder = part(body, 0.787 * s, 1.322, 0)
     pauldrons.push(shoulder)
     for (let i = 0; i < 3; i++) {
-      const h = -0.263 + 0.19 * i,
-        r = 0.431 + 0.043 * i
-      const x = (0.165 - 0.043 * i) * s
+      const h = -0.314 + 0.141 * i,
+        r = 0.317 + 0.055 * i,
+        x = (0.153 - 0.03 * i) * s
       plate(
         shoulder,
-        i === 2 ? iron : shadow,
+        i === 2 ? iron : 0x303943,
         [
-          [h, r, r, x, 0, -0.131, s * 0.077],
-          [h + 0.183, r - 0.052, r - 0.061, x, 0, -0.047, s * 0.12],
-          [h + 0.28, 0, 0, x],
+          [h + 0.226, r - 0.103, r - 0.041, x, 0, -0.035, 0.095 * s],
+          [h + 0.11, r - 0.016, r + 0.048, x, 0, -0.062, 0.063 * s],
+          [h, r + 0.021, r + 0.067, x, 0, -0.117, 0.029 * s],
         ],
-        12,
+        16,
+        i === 1,
       )
       plate(
         shoulder,
         i === 2 ? gold : bronze,
         [
-          [h - 0.047, r, r, x, 0, -0.131, s * 0.077],
-          [h + 0.013, r + 0.023, r + 0.018, x, 0, -0.131, s * 0.077],
+          [h + 0.029, r + 0.019, r + 0.069, x, 0, -0.113, 0.029 * s],
+          [h, r + 0.034, r + 0.074, x, 0, -0.12, 0.029 * s],
         ],
-        12,
+        16,
       )
     }
-    for (let i = 0; i < 5; i++) {
-      const a = (i * PI) / 4
-      const x = (0.09 + sin(a) * 0.282) * s,
-        z = cos(a) * 0.317
-      const w = (0.59 + sin(a) * 0.41 + 0.08 * (i % 2)) * s
-      cast(shoulder, i % 2 ? bronze : iron, [
-        [x, 0.203, z, 0.171],
-        [x * 1.48, 0.412, z * 1.146, 0.121],
-        [w * 0.838, 0.61, z * 1.38, 0.061],
-        [w, 0.938 - 0.067 * i, z * 1.668],
-      ])
+    plate(
+      shoulder,
+      iron,
+      [
+        [0.049, 0.532, 0.557, s * 0.071, 0, -0.173, 0.081 * s],
+        [0.171, 0.501, 0.529, s * 0.069, 0, -0.153, 0.112 * s],
+        [0.284, 0.433, 0.457, s * 0.077, 0, -0.105, 0.116 * s],
+        [0.389, 0.322, 0.34, s * 0.098],
+        [0.442, 0.163, 0.19, s * 0.112],
+        [0.46, 0, 0, s * 0.106],
+      ],
+      22,
+      true,
+    )
+    plate(
+      shoulder,
+      gold,
+      [
+        [0.018, 0.524, 0.546, s * 0.071, 0, -0.171, 0.082 * s],
+        [0.053, 0.553, 0.575, s * 0.071, 0, -0.17, 0.083 * s],
+        [0.094, 0.523, 0.554, s * 0.071, 0, -0.163, 0.087 * s],
+      ],
+      24,
+    )
+    for (let i = 0; i < 3; i++) {
+      const z = (i - 1) * 0.248,
+        x = s * (i === 1 ? 0.21 : 0.139),
+        h = i === 1 ? 0.761 : 0.578
+      cast(
+        shoulder,
+        i === 1 ? bronze : 0x474033,
+        [
+          [x, 0.208, z, 0.126],
+          [s * 0.358, 0.368, z * 1.25, 0.118],
+          [s * 0.614, h * 0.697, z * 1.53, 0.059],
+          [s * (i === 1 ? 0.769 : 0.682), h, z * 1.82],
+        ],
+        10,
+        4,
+        0.73,
+        0.058,
+      )
       cast(
         shoulder,
         gold,
         [
-          [x * 1.2, 0.246, z - 0.114, 0.035],
-          [x * 1.6, 0.422, z * 1.14 - 0.106, 0.037],
-          [w * 0.838, 0.616, z * 1.38 - 0.049, 0.022],
-          [w, 0.938 - 0.067 * i, z * 1.668],
+          [x, 0.207, z - 0.087, 0.032],
+          [s * 0.329, 0.401, z * 1.25 - 0.087, 0.033],
+          [s * 0.626, h * 0.714, z * 1.53 - 0.036, 0.019],
+          [s * (i === 1 ? 0.769 : 0.682), h, z * 1.82],
         ],
-        4,
+        5,
+        3,
       )
     }
-    stud(shoulder, gold, s * 0.082, 0.033, -0.51, 0.127, 0.201)
-    stud(shoulder, shadow, s * 0.082, 0.033, -0.578, 0.087, 0.14)
+    disc(shoulder, bronze, s * 0.074, 0.037, -0.526, 0.127, 0.027, 18, 1.23)
+    disc(shoulder, gold, s * 0.074, 0.037, -0.551, 0.099, 0.012, 16, 1.23)
+    oval(shoulder, 0x183e45, s * 0.074, 0.035, -0.551, 0.078, 0.112, 0.043)
+    for (let i = 0; i < 5; i++) {
+      const q = (i - 2) * 0.082
+      cast(
+        shoulder,
+        i === 2 ? gold : bronze,
+        [
+          [s * (0.077 + q * 0.51), 0.145, -0.535, 0.018],
+          [s * (0.077 + q), 0.229, -0.469 + q * q * 0.83, 0.022],
+          [s * (0.105 + q * 1.46), 0.322, -0.381 + q * q * 2.08, 0.016],
+          [s * (0.125 + q * 1.66), 0.441 - q * q * 1.58, -0.145],
+        ],
+        5,
+        3,
+      )
+      stud(shoulder, gold, s * (0.21 + q), -0.114 + q * 0.12, -0.482 + 0.134 * q, 0.016)
+    }
+    cast(
+      shoulder,
+      gold,
+      [
+        [-s * 0.224, 0.317, -0.258],
+        [s * 0.012, 0.397, -0.281, 0.015],
+        [s * 0.162, 0.429, -0.262, 0.023],
+        [s * 0.378, 0.421, -0.102],
+      ],
+      6,
+      3,
+    )
+    for (let i = 0; i < 3; i++)
+      leaf(shoulder, s, 0.194, 0.012 + i * 0.036, -0.528 + i * 0.012, 0.158 + i * 0.041, 0.154 + i * 0.03)
     const bicep = part(root),
       arm = part(root),
       glove = part(root)
     arms.push({ s, bicep, arm, glove })
-    plate(bicep, shadow, [
-      [0, 0.281, 0.273],
-      [-0.53, 0.221, 0.239],
-      [-0.912, 0.156, 0.179],
-    ])
+    plate(
+      bicep,
+      shadow,
+      [
+        [0, 0.266, 0.258],
+        [-0.299, 0.259, 0.266],
+        [-0.479, 0.251, 0.244],
+        [-0.669, 0.191, 0.207],
+        [-0.896, 0.166, 0.196],
+      ],
+      16,
+    )
     for (let i = 0; i < 3; i++) {
-      const h = -0.284 - i * 0.121,
-        r = 0.262 - i * 0.017
-      plate(bicep, i === 2 ? bronze : iron, [
-        [h, r, r],
-        [h - 0.137, r + 0.016, r + 0.014],
-      ])
+      const h = -0.31 - i * 0.111,
+        r = 0.266 - i * 0.021
+      plate(
+        bicep,
+        i === 2 ? bronze : iron,
+        [
+          [h, r, r],
+          [h - 0.106, r + 0.011, r + 0.011],
+          [h - 0.124, r - 0.009, r - 0.006],
+        ],
+        14,
+      )
     }
-    stud(arm, iron, 0, 0.023, 0, 0.227)
-    cast(arm, bronze, [
-      [s * 0.076, -0.09, 0.09, 0.17],
-      [s * 0.32, 0.19, 0.225, 0.083],
-      [s * 0.526, 0.389, 0.386],
-    ])
-    plate(arm, iron, [
-      [0.014, 0.182, 0.193],
-      [-0.191, 0.243, 0.246],
-      [-0.719, 0.139, 0.143],
-      [-0.799, 0.159, 0.166],
-    ])
+    oval(arm, shadow, 0, 0.019, 0, 0.23, 0.225, 0.249, 12)
+    cast(
+      arm,
+      bronze,
+      [
+        [s * 0.071, -0.114, 0.123, 0.167],
+        [s * 0.223, 0.06, 0.177, 0.133],
+        [s * 0.341, 0.141, 0.198, 0.059],
+        [s * 0.413, 0.291, 0.241],
+      ],
+      9,
+      3,
+      0.78,
+    )
+    plate(
+      arm,
+      iron,
+      [
+        [0.028, 0.154, 0.176],
+        [-0.112, 0.246, 0.257],
+        [-0.231, 0.253, 0.259],
+        [-0.406, 0.201, 0.217],
+        [-0.626, 0.154, 0.167],
+        [-0.761, 0.129, 0.145],
+        [-0.825, 0.146, 0.155],
+      ],
+      16,
+      true,
+    )
+    for (let j = 0; j < 4; j++) stud(arm, gold, 0, -0.158 - j * 0.167, -0.269 + 0.033 * j, 0.021)
     for (let i = 0; i < 4; i++) {
-      const h = -0.168 - i * 0.174,
-        r = 0.273 - 0.033 * i
-      plate(arm, i === 0 || i === 3 ? gold : bronze, [
-        [h, r, r, 0, 0, 0.109],
-        [h - 0.041, r - 0.004, r, 0, 0, 0.088],
-      ])
+      const h = -0.181 - i * 0.181,
+        r = 0.272 - i * 0.036
+      plate(
+        arm,
+        i === 0 || i === 3 ? gold : bronze,
+        [
+          [h, r - 0.014, r - 0.015, 0, 0, 0.089],
+          [h - 0.024, r + 0.006, r + 0.012, 0, 0, 0.091],
+          [h - 0.046, r, r + 0.003, 0, 0, 0.081],
+        ],
+        16,
+      )
     }
-    cast(arm, gold, [
-      [0, 0.016, -0.21],
-      [0, -0.2, -0.251, 0.04],
-      [0, -0.756, -0.158],
-    ])
-    stud(glove, shadow, 0, 0.015, 0, 0.179, 0.239)
+    for (const e of [-1, 1])
+      cast(
+        arm,
+        gold,
+        [
+          [0, 0.019, -0.233],
+          [e * 0.139, -0.185, -0.234, 0.022],
+          [e * 0.104, -0.429, -0.193, 0.015],
+          [0, -0.742, -0.182],
+        ],
+        6,
+        2,
+      )
+    oval(glove, shadow, 0, 0.013, 0.007, 0.17, 0.207, 0.147, 12)
+    const knuckles = s < 0 ? (fingers = part(glove, 0, -0.078, -0.031)) : glove
     for (let i = 0; i < 4; i++) {
-      const x = (i - 1.5) * 0.085
-      const curl = s < 0 ? 0.155 + 0.034 * sin(i) : 0
-      cast(glove, iron, [
-        [x, 0.027, -0.063, 0.064],
-        [x, -0.079, -0.153, 0.062],
-        [x * 1.14, -0.187 - curl, -0.128, 0.048],
-        [x * 1.31, -0.203 - curl, 0.036],
-      ])
-      stud(glove, bronze, x, -0.069, -0.177, 0.044)
+      const x = (i - 1.5) * 0.081,
+        l = [0.216, 0.257, 0.229, 0.177][i]
+      // Open left claw, closed right fist clasped around the vertical hilt.
+      const points =
+        s < 0
+          ? [
+              [x, 0.031, -0.061, 0.049],
+              [x * 1.17, -0.051, -0.092, 0.047],
+              [x * 1.26, -l * 0.72, -0.083, 0.038],
+              [x * 1.24, -l, -0.025, 0.031],
+              [x * 1.12, -l - 0.03, 0.053],
+            ]
+          : [
+              [0.122, x, 0.035, 0.053],
+              [0.139, x, -0.084, 0.054],
+              [0.069, x, -0.133, 0.048],
+              [-0.053, x, -0.116, 0.038],
+              [-0.111, x, -0.031, 0.023],
+            ]
+      cast(knuckles, iron, points, 7, 2)
+      for (const j of [1, 2]) {
+        const [a, b, c] = points[j]
+        stud(knuckles, j === 1 ? bronze : silver, a, b, c, j === 1 ? 0.054 : 0.046)
+      }
     }
-    cast(glove, bronze, [
-      [s * 0.132, 0.062, 0, 0.077],
-      [s * 0.178, -0.073, -0.166, 0.054],
-      [s * 0.107, -0.156, -0.21],
-    ])
+    cast(
+      glove,
+      bronze,
+      s < 0
+        ? [
+            [0.111, 0.031, 0.046, 0.073],
+            [0.211, -0.053, -0.034, 0.061],
+            [0.247, -0.143, -0.106, 0.042],
+            [0.204, -0.205, -0.131],
+          ]
+        : [
+            [-0.067, 0.132, 0.061, 0.073],
+            [-0.149, 0.089, -0.014, 0.06],
+            [-0.113, 0.073, -0.106, 0.054],
+            [-0.043, 0.006, -0.143],
+          ],
+      7,
+      2,
+    )
   }
   const palmGlow = halo(arms[0].glove, 0, -0.218, -0.19, 0.66)
 
@@ -608,8 +1225,8 @@ export function createWarden() {
       8,
     )
   }
-  stud(blade, gold, 0, -0.721, 0, 0.115, 0.206)
-  stud(blade, bronze, 0, 0.312, 0, 0.235, 0.315)
+  oval(blade, gold, 0, -0.721, 0, 0.109, 0.183, 0.109)
+  oval(blade, bronze, 0, 0.312, 0, 0.213, 0.261, 0.138, 12, 5)
   for (const s of [-1, 1]) {
     cast(
       blade,
@@ -620,14 +1237,46 @@ export function createWarden() {
         [s * 0.589, 0.531, 0, 0.071],
         [s * 0.816, 0.618, 0],
       ],
-      8,
+      10,
+      4,
+      0.83,
+      0.038,
     )
     cast(blade, bronze, [
       [s * 0.16, 0.317, 0, 0.072],
       [s * 0.346, 0.157, 0, 0.04],
       [s * 0.438, 0.048, 0],
     ])
-    stud(blade, hot, 0, 0.316, s * 0.203, 0.061, 0.097)
+    disc(blade, gold, 0, 0.318, s * 0.131, 0.111, 0.023, 18, 1.2)
+    stud(blade, hot, 0, 0.316, s * 0.144, 0.061, 0.097)
+    cast(
+      blade,
+      gold,
+      [
+        [s * 0.082, 0.498, 0, 0.083],
+        [s * 0.323, 0.563, 0, 0.036],
+        [s * 0.418, 0.546, 0, 0.018],
+        [s * 0.608, 0.41, 0],
+      ],
+      6,
+      4,
+      0.7,
+    )
+    for (const face of [-1, 1]) {
+      cast(
+        blade,
+        bronze,
+        [
+          [0, 0.432, face * 0.106, 0.043],
+          [s * 0.112, 0.623, face * 0.093, 0.032],
+          [s * 0.256, 0.785, face * 0.062, 0.036],
+          [s * 0.126, 0.887, face * 0.08, 0.025],
+          [s * 0.06, 1.409, face * 0.089],
+        ],
+        5,
+        3,
+      )
+    }
   }
   const profile = [
     [0.37, 0.156],
@@ -683,57 +1332,165 @@ export function createWarden() {
       geometry.setIndex(idx)
       geometry.computeVertexNormals()
       const shell = new THREE.Mesh(geometry, mat)
-      shell.castShadow = mat !== furnace
+      shell.castShadow = shell.receiveShadow = mat !== furnace
       node.add(shell)
     }
   }
   batches.clear()
 
-  // One continuous mantle, split at the edges into wind-blown streamers.
+  // The same brocade is cut into the mantle and the much narrower tabard.
+  // Damaged warp threads expose the irregular outline of the lower hem.
+  const brocade = surface(384, (u, t) => {
+    const x = u - 0.5,
+      y = (t - 0.396) * 0.864
+    const r = Math.hypot(x, y),
+      a = Math.atan2(x, y)
+    const edge = min(u, 1 - u)
+    const wear = random() * 0.23 + 0.054 * sin(37 * u + 9 * t) + 0.09 * sin(61 * t - 16 * x)
+    const weave = 1 - wear + 0.064 * sin(550 * u) * sin(466 * t)
+    const diamond = Math.abs(Math.abs(edge - 0.052) - 0.017 * Math.abs(sin(11 * PI * t))) < 0.004
+    const band = Math.abs(edge - 0.025) < 0.006 || Math.abs(edge - 0.079) < 0.003 || diamond
+    const solar =
+      Math.abs(r - 0.116) < 0.007 ||
+      Math.abs(r - 0.092) < 0.003 ||
+      (r > 0.118 && r < 0.124 + 0.084 * max(0, cos(a * 16 + r * 7)) ** 5) ||
+      Math.abs(Math.abs(x) + 0.155 * Math.abs(y) - 0.042) < 0.004
+    const ornament = (band || solar || Math.abs(t - 0.764 - Math.abs(x) * 0.095) < 0.006) && wear < 0.321
+    const tear =
+      0.941 +
+      0.043 * sin(35 * u) +
+      0.036 * sin(101 * u) +
+      0.047 * sin(73 * u) -
+      0.235 * max(0, cos(94 * u + sin(53 * u) + 1.7 * t)) ** 11 -
+      0.063 * random()
+    const hole = t > tear || (t > 0.56 && sin(173 * u + 5 * t) > 0.87 && cos(t * 52 + 39 * u) > 0.94)
+    const tint = ornament ? [197, 157, 98] : [39, 76, 80]
+    return [tint[0] * weave, tint[1] * weave, tint[2] * weave, hole ? 0 : 255]
+  })
+  brocade.colorSpace = THREE.SRGBColorSpace
+  brocade.wrapS = brocade.wrapT = THREE.ClampToEdgeWrapping
+  const fabric = new THREE.MeshStandardMaterial({
+    map: brocade,
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    roughness: 0.86,
+    alphaTest: 0.48,
+  })
   const mantle = new THREE.BufferGeometry()
-  const cols = 32,
-    rows = 10
-  const pos = new THREE.BufferAttribute(new Float32Array((cols + 1) * (rows + 1) * 3), 3)
+  const cols = 64,
+    rows = 26,
+    pleats = 12,
+    length = 15
   const palette = [],
     coords = [],
-    triangles = [],
-    lengths = []
-  for (let i = 0; i <= cols; i++) {
-    lengths.push(2.86 - random() * 0.62 + 0.24 * sin(1.17 * i))
-    for (let j = 0; j <= rows; j++) {
-      const goldThread = i === 1 || i === cols - 1 || (j === 8 && i % 4 !== 0)
-      const c = new THREE.Color(goldThread ? hem : i % 3 === 1 ? folds : velvet)
-      c.multiplyScalar(1 - j * 0.054).toArray(palette, palette.length)
-      coords.push(i / 9, j / 4)
-      if (i && j && !(i % 4 === 1 && j > 5 + (i % 3))) {
-        const n = i * (rows + 1) + j
-        triangles.push(n, n - 1, n - rows - 2, n - rows - 2, n - rows - 1, n)
+    triangles = []
+  function panel(width, height, scale) {
+    const offset = coords.length / 2
+    for (let j = 0; j <= height; j++) {
+      const t = j / height
+      for (let i = 0; i <= width; i++) {
+        const u = i / width
+        const shade = (0.99 - 0.31 * t) * (0.83 + 0.15 * cos(u * 14 * PI)) * (0.94 + 0.08 * random())
+        palette.push(shade, shade, shade)
+        coords.push(u, scale * t)
+        if (i && j) {
+          const n = offset + j * (width + 1) + i
+          triangles.push(n, n - 1, n - width - 2, n - width - 2, n - width - 1, n)
+        }
       }
     }
+    return offset
   }
+  panel(cols, rows, 1)
+  const skirtStart = panel(pleats, length, 0.84)
+  const pos = new THREE.BufferAttribute(new Float32Array(palette.length), 3)
   mantle.setAttribute('position', pos.setUsage(THREE.DynamicDrawUsage))
   mantle.setAttribute('color', new THREE.Float32BufferAttribute(palette, 3))
   mantle.setAttribute('uv', new THREE.Float32BufferAttribute(coords, 2))
   mantle.setIndex(triangles)
   mantle.boundingSphere = new THREE.Sphere(V(0, 2, 0), 6)
-  root.add(new THREE.Mesh(mantle, cloth))
-  const anchor = V()
+  const cloak = new THREE.Mesh(mantle, fabric)
+  cloak.castShadow = cloak.receiveShadow = true
+  root.add(cloak)
+
+  // A damped spine carries shoulder position, turn and acceleration down the
+  // fabric. The hem still trails the last swing after the torso has stopped.
+  const spine = Array.from({ length: rows + 1 }, () => ({ center: V(), across: V(), breeze: 0 }))
+  let clothTime = -1,
+    lastYaw = 0,
+    drift = 0
   function flutter(time, motion) {
-    for (let i = 0; i <= cols; i++) {
-      const x = (i / cols) * 2 - 1
-      anchor
-        .set(x * 1.07, 1.483, 0.477 - 0.25 * x * x)
-        .applyQuaternion(body.quaternion)
-        .add(body.position)
-      for (let j = 0; j <= rows; j++) {
-        const t = j / rows
-        const wave = sin(t * 7.6 + 4 * x - time * 3.4)
-        const drop = t * (2.72 + (lengths[i] - 2.72) * t ** 3)
+    const reset = clothTime < 0 || time < clothTime
+    const dt = max(0, min(0.1, time - clothTime))
+    const change = root.rotation.y - lastYaw
+    const turn = Math.atan2(sin(change), cos(change))
+    drift = reset
+      ? 0
+      : THREE.MathUtils.damp(drift, THREE.MathUtils.clamp(turn / max(dt, 0.001), -4, 4), 6, dt)
+    clothTime = time
+    lastYaw = root.rotation.y
+    const shoulder = spine[0]
+    shoulder.center.set(0, 1.445, 0.445).applyQuaternion(body.quaternion).add(body.position)
+    shoulder.across.set(1.09, 0, 0).applyQuaternion(body.quaternion)
+    shoulder.breeze = motion
+    const follow = reset ? 1 : 1 - Math.exp(-46 * dt)
+    for (let j = 0; j <= rows; j++) {
+      const row = spine[j],
+        t = j / rows
+      if (j) {
+        row.center.lerp(spine[j - 1].center, follow)
+        row.across.lerp(spine[j - 1].across, follow)
+        row.breeze = mix(row.breeze, spine[j - 1].breeze, follow)
+      }
+      const sway = -0.622 - 0.278 * sin(1.71 * time - 4 * t) - 0.187 * drift
+      const spread = 1.178 * sin(1.612 * t)
+      const lift = row.breeze * t
+      for (let i = 0; i <= cols; i++) {
+        const u = (2 * i) / cols - 1
+        const billow = sin(6.43 * t + 3.92 * u - 3.38 * time)
+        const fold = sin(21.99 * u + 2.72 * t + 0.43 * billow) + 0.31 * cos(42 * u - 6 * t)
+        const x =
+          row.center.x * (1 - t * 0.72) +
+          u * (row.across.x + spread) +
+          t * (sway + 0.224 * billow) -
+          0.328 * lift
+        const y =
+          row.center.y +
+          row.across.y * u * (1 - t) -
+          t * (3.371 - 0.115 * u * u) +
+          t * (0.133 * billow + 0.134 * fold) +
+          0.523 * lift
+        const z =
+          row.center.z +
+          row.across.z * u -
+          0.171 * u * u +
+          t * (1.122 + 0.322 * billow) +
+          (0.092 + 0.132 * t) * fold +
+          lift
+        pos.setXYZ(j * (cols + 1) + i, x, max(0.049, y), max(z, 0.524 * t))
+      }
+    }
+    const knee = min(legs[0].k.position.z, legs[1].k.position.z)
+    for (let j = 0; j <= length; j++) {
+      const t = j / length
+      const angle = body.rotation.y * 0.58 * (1 - t * t)
+      const stride = min(0.64, Math.abs(legs[0].k.position.z - legs[1].k.position.z))
+      for (let i = 0; i <= pleats; i++) {
+        const u = (2 * i) / pleats - 1
+        const fold = sin(8 * u + 1.75 * t + 0.63 * sin(2.37 * time - 4 * t))
         pos.setXYZ(
-          i * (rows + 1) + j,
-          anchor.x + t * (x * 0.92 + 0.22 * wave - 0.86 - motion * 0.28),
-          max(0.07, anchor.y - drop + t * (0.19 * wave + 0.46 * motion)),
-          anchor.z + t * (1.24 + motion + 0.29 * wave) + 0.127 * sin(i * 1.92 + 2 * t),
+          skirtStart + j * (pleats + 1) + i,
+          body.position.x -
+            0.371 * sin(angle) +
+            u * (0.198 + 0.045 * t) +
+            (0.075 * sin(time * 3.18 - t * 3) - 0.035 * drift) * t,
+          max(
+            0.066,
+            body.position.y + 0.105 - t * (1.251 - 0.212 * u * u - 0.213 * stride) + 0.041 * t * fold,
+          ),
+          mix(body.position.z - 0.413, min(body.position.z - 0.656, knee - 0.352), sin(t * 1.56)) -
+            0.192 * u * sin(angle) +
+            0.036 * fold,
         )
       }
     }
@@ -797,6 +1554,9 @@ export function createWarden() {
   let transition = 0,
     interruptedAt = -1,
     parriedAt = -1
+  let lastFlash = 0,
+    impactAt = -1,
+    side = -1
   function update(time, dt, state = {}) {
     const { action = 'idle', progress: p = 0, enraged, flash = 0 } = state
     if (time < lastTime || (action === 'awaken' && lastAction !== action)) {
@@ -804,6 +1564,9 @@ export function createWarden() {
       cycle = 0.5
       lastAction = ''
       parriedAt = -1
+      lastFlash = 0
+      impactAt = clothTime = -1
+      side = -1
     }
     if (lastAction && lastAction !== action) {
       const attack = lastAction === 'sweep' || lastAction === 'slam' || lastAction === 'thrust'
@@ -831,6 +1594,18 @@ export function createWarden() {
     lastTime = time
     lastProgress = p
     lastAction = action
+    if (flash > lastFlash + 0.16) {
+      side *= -1
+      impactAt = time
+    }
+    lastFlash = flash
+    // A short impulse reaches the head after the chest. During a committed
+    // attack the weapon arm holds its line until contact has passed.
+    const sinceHit = time - impactAt
+    const recoil = (t) => (t > 0 && t < 0.58 ? 1.73 * Math.exp(-8.7 * t) * sin(21 * t) : 0)
+    const committed = action === 'slam' || action === 'thrust' || action === 'sweep'
+    const weight = action === 'death' ? 0 : committed ? 1 - ease(0.31, 0.51, p) + ease(0.65, 0.84, p) : 1
+    const flinch = recoil(sinceHit) * weight
     const speed = action === 'death' ? 0 : (state.speed ?? (action === 'walk' ? (enraged ? 1 : 0.8) : 0))
     const stride = 2.84
     walk = THREE.MathUtils.damp(walk, min(1, speed / 0.68), speed > 0 ? 15 : 11, elapsed)
@@ -959,7 +1734,14 @@ export function createWarden() {
       angle = mix(angle, 1.171, kneel)
       roll = mix(roll, 1.57, kneel)
     }
-    body.position.set(x, y, z)
+    lean += 0.113 * flinch
+    yaw += 0.116 * flinch * side
+    tilt -= 0.049 * flinch * side
+    head += 0.118 * recoil(sinceHit - 0.031) * weight
+    left.z += 0.221 * flinch
+    right.z += 0.125 * flinch
+    elevation += 0.041 * flinch
+    body.position.set(x + 0.029 * flinch * side, y - 0.029 * flinch, z + 0.043 * flinch)
     body.rotation.set(lean, yaw, tilt, 'YXZ')
     mask.rotation.set(head - lean * 0.57 - 0.094, -yaw * 0.69, -0.031 * breath)
     if (blend) {
@@ -1003,7 +1785,14 @@ export function createWarden() {
       limb(bicep, arm, start, hand, pole.set(0.86 * s, -0.614, 1), 0.914, 0.866, 0.13)
       glove.position.copy(hand)
       glove.quaternion.copy(arm.quaternion)
-      pauldron.rotation.z = s * (0.05 * breath + 0.148 * (hand.y - 1.8))
+      const lift = s * (0.049 * breath + 0.177 * (hand.y - 1.8)) - 0.08 * side * flinch
+      pauldron.rotation.z = THREE.MathUtils.damp(pauldron.rotation.z, lift, 18, elapsed)
+      pauldron.rotation.x = THREE.MathUtils.damp(
+        pauldron.rotation.x,
+        -0.126 * (hand.z - start.z),
+        14,
+        elapsed,
+      )
     }
     blade.position.copy(right)
     if (blend) {
@@ -1020,9 +1809,16 @@ export function createWarden() {
     direction.set(sin(angle) * cos(elevation), sin(elevation), -cos(angle) * cos(elevation))
     blade.quaternion.setFromUnitVectors(up, direction)
     blade.rotateY(roll)
+    arms[1].glove.quaternion.copy(blade.quaternion)
+    fingers.rotation.x = THREE.MathUtils.damp(
+      fingers.rotation.x,
+      -0.137 - 0.089 * breath - 0.386 * charge + 0.823 * nova + 0.215 * flinch,
+      14,
+      elapsed,
+    )
     const heat = (enraged ? 0.66 : 0.253) + 0.069 * breath
     furnace.color.setScalar(fade * (1.524 + heat + 2.54 * charge))
-    metal.emissive.setRGB(0.076 * heat + flash * 0.19, 0.014 * heat + flash * 0.052, 0.004 + flash * 0.014)
+    metal.emissive.setRGB(0.039 * heat + flash * 0.086, 0.009 * heat + flash * 0.023, 0.002 + flash * 0.006)
     gaze.material.opacity = fade * (0.917 + 0.092 * breath)
     sealGlow.material.opacity = fade * (0.434 + heat * 0.48 + 0.62 * nova)
     sealGlow.scale.setScalar(1.385 + 3.86 * nova)

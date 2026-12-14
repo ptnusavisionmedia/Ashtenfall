@@ -29,7 +29,7 @@ Pilih **Mulai Perjalanan** lalu dekati Vael. Bar merah menunjukkan nyawa, bar hi
 - Saat target terkunci, A dan D mengitari Vael. Pilih arah saat menekan Spasi untuk berguling ke samping atau mundur tanpa berbalik. Geser layar untuk melepas kunci dan putar kamera, lalu tekan Q untuk mengunci kembali. Kecepatan kamera bebas dapat diatur di Pengaturan.
 - Pada layar sentuh, mulai geser di sisi kiri layar untuk memunculkan stik di bawah jari. Geser sedikit untuk berjalan pelan.
 - Gamepad standar memakai stik kiri untuk bergerak, stik kanan untuk kamera bebas, tekan stik kanan untuk mengunci target, tahan A untuk berlari, B untuk berguling, LB untuk menangkis, RB dan RT untuk menyerang, X untuk minum ramuan, dan Menu untuk jeda. Nama tombol mengikuti tata letak Xbox.
-- **Pengaturan → Ringan → 30 FPS** membatasi jumlah piksel, mengurangi partikel, dan menghemat daya. Mode Adaptif mengatur resolusi saat bermain. Pada layar sentuh, batas awalnya 30 FPS.
+- **Pengaturan → Ringan → 30 FPS** membatasi jumlah piksel, mengurangi partikel, dan memakai bayangan sederhana. Mode Adaptif mengatur resolusi saat bermain. Mode Adaptif dan Tinggi menampilkan bayangan bergerak, pantulan lingkungan pada logam, dan kilatan cahaya saat benturan. Pada layar sentuh, batas awalnya 30 FPS.
 
 ## Pengembangan
 
@@ -50,5 +50,7 @@ npm run dev
 Tes browser membutuhkan Edge yang terpasang di komputer. Untuk Chrome, atur variabel lingkungan `BROWSER` ke `chrome`. Di PowerShell, gunakan `npm.cmd` jika eksekusi skrip `npm.ps1` dibatasi.
 
 Logika pertarungan ada di [combat.js](src/combat.js). [world.js](src/world.js) mengatur kamera dan kualitas render. Model pemain, Vael, arena, langit, efek, dan musik dibuat lewat kode. [Catatan ilustrasi](ART.md) menyimpan sumber dan prompt gambar menu.
+
+Gerak kaki pemain di [knight.js](src/knight.js) mengikuti jarak tempuh saat mengitari lawan, berlari, dan berganti arah. [warden.js](src/warden.js) mengatur perpindahan tumpuan Vael, reaksi serangan, dan gerak jubahnya. [lighting.js](src/lighting.js) membentuk pantulan langit dan cahaya api sekali saat arena dimuat. Tekstur batu, kain, dan logam dibuat secara lokal tanpa unduhan tambahan.
 
 Versi rilis menyertakan pemberitahuan lisensi Three.js serta font Cinzel dan EB Garamond.

@@ -26,12 +26,17 @@ test('a timed guard parries, a sustained guard spends stamina, and low stamina b
   const battle = new Battle()
   advance(battle, 0.1, { guard: true })
   battle.receive(20)
+  const parryTime = battle.time
+  assert.equal(battle.p.parryAt, parryTime)
+  assert.ok(battle.p.blockAt < 0)
   assert.equal(battle.parries, 1)
   assert.ok(battle.b.hp < BOSS_HP)
   assert.equal(battle.p.hp, 100)
 
   advance(battle, 0.5, { guard: true })
   battle.receive(20)
+  assert.equal(battle.p.blockAt, battle.time)
+  assert.equal(battle.p.parryAt, parryTime)
   assert.equal(battle.parries, 1)
   assert.ok(battle.p.stamina < 100)
   assert.equal(battle.p.hp, 100)

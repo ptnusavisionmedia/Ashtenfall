@@ -55,7 +55,7 @@ export function createSky() {
   const material = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
-    uniforms: { clouds: { value: cloudNoise() }, eclipse: { value: 0 } },
+    uniforms: { clouds: { value: cloudNoise() }, eclipse: { value: 0 }, time: { value: 0 } },
     vertexShader: `
       varying vec3 heading;
       varying vec2 field;
@@ -68,6 +68,7 @@ export function createSky() {
     fragmentShader: `
       uniform sampler2D clouds;
       uniform float eclipse;
+      uniform float time;
       varying vec3 heading;
       varying vec2 field;
       void main() {
@@ -79,10 +80,11 @@ export function createSky() {
         float distanceToRim = max(edge, 0.0);
         float haze = exp(-max(dir.y, 0.0) * 5.4);
 
-        vec4 curl = texture2D(clouds, field + vec2(0.2, 0.085));
-        vec2 flow = field * vec2(2.0, 2.55) + 0.114 * (curl.rg - 0.5);
+        vec2 wind = vec2(0.0023, -0.00022) * time;
+        vec4 curl = texture2D(clouds, field + vec2(0.2, 0.085) + wind * 0.45);
+        vec2 flow = field * vec2(2.0, 2.55) + 0.114 * (curl.rg - 0.5) + wind * 1.45;
         vec4 billow = texture2D(clouds, flow);
-        vec4 smoke = texture2D(clouds, flow * 3.0 + 0.128 * (billow.rg - 0.5));
+        vec4 smoke = texture2D(clouds, flow * 3.0 + 0.128 * (billow.rg - 0.5) + wind * 1.5);
         float mass = 0.32 * curl.g + 0.33 * billow.b + 0.21 * billow.g + 0.14 * smoke.a;
         float light = smoothstep(0.35, 0.65, mass);
         float silver = smoothstep(0.47, 0.77, mass + 0.22 * (smoke.b - 0.4));
@@ -92,10 +94,10 @@ export function createSky() {
         // Sample along the tangent of the disc to keep the shafts radial
         // while the finer layers of haze catch light on their curling edges.
         vec2 ray = radial / max(length(radial), 0.0001);
-        vec4 corona = texture2D(clouds, ray * 0.43 + 0.061 * (smoke.rg - 0.5));
+        vec4 corona = texture2D(clouds, ray * 0.43 + 0.061 * (smoke.rg - 0.5) + time * vec2(0.008, 0.003));
         float stream = smoothstep(0.28, 0.82, corona.g * 0.66 + corona.a * 0.34);
         float aureole = exp(-distanceToRim * 7.2);
-        float shaft = exp(-distanceToRim * 7.6) * stream;
+        float shaft = exp(-distanceToRim * 6.5) * stream;
         float wisps = smoothstep(0.18, 0.39, abs(smoke.b - 0.51));
         float fire = exp(-distanceToRim * 19.0) * (0.07 + stream * stream * 1.68 + 1.8 * silver + 2.7 * wisps);
         vec3 gold = vec3(1.0, 0.404, 0.097);

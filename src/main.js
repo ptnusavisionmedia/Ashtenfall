@@ -105,9 +105,9 @@ function syncSound() {
 syncSound()
 function qualityNote() {
   $('qualityNote').textContent = {
-    auto: 'Resolusi menyesuaikan performa perangkat secara otomatis.',
-    low: 'Maksimal 0,46 megapiksel dengan efek sederhana. Pilih 30 FPS untuk menghemat daya.',
-    high: 'Detail lebih tajam dengan resolusi hingga 2,15 megapiksel.',
+      auto: 'Resolusi mengikuti performa perangkat. Bayangan bergerak mengikuti karakter.',
+      low: 'Bayangan sederhana dan partikel lebih sedikit. Pilih 30 FPS untuk menghemat daya.',
+      high: 'Detail logam dan bayangan dinamis dengan resolusi hingga 2,15 megapiksel.',
   }[settings.quality]
 }
 for (const k of ['quality', 'fps', 'music', 'sfx', 'sensitivity', 'shake']) {

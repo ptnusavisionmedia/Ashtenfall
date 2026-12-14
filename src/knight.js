@@ -10,16 +10,16 @@ const mix = THREE.MathUtils.lerp
 const smooth = THREE.MathUtils.smoothstep
 const clamp = THREE.MathUtils.clamp
 
-const iron = 0x526070,
-  steel = 0x788899,
-  edge = 0xa9b6c3,
-  dark = 0x28303c
-const brass = 0xbd8a49,
-  gilt = 0xf1c77b,
+const iron = 0x515154,
+  steel = 0x858589,
+  edge = 0xa8a5a0,
+  dark = 0x2d2c2c
+const brass = 0xb68b51,
+  gilt = 0xd9b273,
   bronze = 0x715033
 const hide = 0x39231e,
   mail = 0x201d24,
-  wine = 0x731220
+  wine = 0x571016
 
 function canvasMap(canvas) {
   const map = new THREE.CanvasTexture(canvas)
@@ -36,30 +36,59 @@ function makeNoise(seed) {
   }
 }
 
+// One shared atlas. The top 3/4 is plain hammered steel. The lower quarter
+// has inset gilt tooling, sampled only by the engraved plates.
 function metalGrain() {
   const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = 256
+  const n = 512
+  canvas.width = canvas.height = n
   const c = canvas.getContext('2d')
   const rand = makeNoise(81)
-  const pixels = c.createImageData(256, 256)
-  for (let y = 0; y < 256; y++) {
-    const row = rand() * 15
-    for (let x = 0; x < 256; x++) {
-      const i = 4 * (y * 256 + x)
-      const value = 212 + 30 * rand() + row + 6 * sin(x * 0.21 + cos(y * 0.07))
+  const pixels = c.createImageData(n, n)
+  for (let y = 0; y < n; y++) {
+    const row = rand() * 9
+    for (let x = 0; x < n; x++) {
+      const i = 4 * (y * n + x)
+      const stain = sin(0.09 * x + cos(y * 0.14)) * cos(y * 0.06 + sin(x * 0.032))
+      const value = 190 + 44 * rand() + row + 21 * stain + 6 * sin(x * 0.54 + cos(y * 0.34))
       pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = value
       pixels.data[i + 3] = 255
     }
   }
   c.putImageData(pixels, 0, 0)
-  for (let i = 0; i < 330; i++) {
-    const x = rand() * 256,
-      y = rand() * 256
-    c.strokeStyle = rand() < 0.65 ? '#2a181343' : '#ffffffb5'
-    c.lineWidth = 0.35 + rand()
+  c.fillStyle = '#1e181526'
+  c.fillRect(0, 384, 512, 128)
+  // Alternating palmettes and paired spirals. The dark grooves sit immediately
+  // below the highlights so the ornament still reads in grazing light.
+  for (let i = 0; i < 8; i++) {
+    c.save()
+    c.translate(32 + 64 * i, 497)
+    for (const s of [1, -1]) {
+      c.save()
+      c.scale(s, 1)
+      const scroll = new Path2D(
+        'M0 -2Q12 -31 22 -34C42 -39 31 3 19 -12Q15 -19 23 -22Q29 -22 27 -17M0 -6C17 -68 27 -41 32 -76Q19 -54 15 -68M0 -93L12 -62L0 -15',
+      )
+      c.strokeStyle = '#3b2617'
+      c.lineWidth = 5
+      c.stroke(scroll)
+      c.strokeStyle = '#ffd283'
+      c.lineWidth = 2.5
+      c.stroke(scroll)
+      c.fillStyle = '#eaba6e'
+      c.fill(new Path2D('M0 -83L7 -58L0 -26Z M0 -122L4 -109L0 -94Z M14 -40Q11 -65 28 -78Z'))
+      c.restore()
+    }
+    c.restore()
+  }
+  for (let i = 0; i < 3100; i++) {
+    const x = rand() * n,
+      y = rand() * n
+    c.strokeStyle = rand() < 0.73 ? '#38251972' : '#ffffffa8'
+    c.lineWidth = 0.35 + rand() * 1.7
     c.beginPath()
     c.moveTo(x, y)
-    c.lineTo(x + rand() ** 4 * 42, y + (rand() - 0.5) * 16)
+    c.lineTo(x + rand() ** 5 * 37, y + (rand() - 0.5) * 19)
     c.stroke()
   }
   const map = canvasMap(canvas)
@@ -74,10 +103,10 @@ function mantleMap() {
   const c = canvas.getContext('2d')
   const rand = makeNoise(93)
   const gradient = c.createLinearGradient(0, 0, 0, 1536)
-  gradient.addColorStop(0, '#530e1c')
-  gradient.addColorStop(0.12, '#b52530')
-  gradient.addColorStop(0.51, '#971625')
-  gradient.addColorStop(0.79, '#72101d')
+  gradient.addColorStop(0, '#400f16')
+  gradient.addColorStop(0.12, '#8c2022')
+  gradient.addColorStop(0.51, '#871720')
+  gradient.addColorStop(0.79, '#621219')
   gradient.addColorStop(1, '#250f19')
   c.fillStyle = gradient
   c.fillRect(0, 0, 1024, 1536)
@@ -116,11 +145,12 @@ function mantleMap() {
     c.restore()
   }
   c.save()
-  c.translate(512, 518)
-  c.scale(1.15, 0.92)
+  c.translate(540, 543)
+  c.scale(1.09, 0.87)
   circle(106, 8)
   circle(126, 3)
-  circle(194, 3)
+  circle(194, 2)
+  circle(88, 11)
   for (let i = 0; i < 24; i++) {
     c.rotate(PI / 12)
     fill(i % 3 === 2 ? 'M-15 -136L0 -290L15 -136L0 -168Z' : 'M-9 -136L0 -181L9 -136L0 -150Z')
@@ -142,39 +172,57 @@ function mantleMap() {
   // Fabric grain and worn embroidery.
   const pixels = c.getImageData(0, 0, 1024, 1536)
   for (let x = 0; x < 1024; x++) {
-    const strand = rand() * 0.07
+    const strand = rand() * 0.08 + 0.038 * sin(x * 0.157)
     for (let y = 0; y < 1536; y++) {
       const i = (1024 * y + x) * 4
-      const value = strand + 0.77 + rand() * 0.31 + (y % 3 === 0 ? 0.06 : 0)
+      const value = strand + 0.68 + rand() * 0.39 + (y % 3 === 0 ? 0.06 : 0)
       pixels.data[i] *= value
       pixels.data[i + 1] *= value
       pixels.data[i + 2] *= value
     }
   }
   c.putImageData(pixels, 0, 0)
-  for (let i = 0; i < 4400; i++) {
+  for (let i = 0; i < 9700; i++) {
     c.fillStyle = rand() < 0.8 ? '#34091580' : '#dd795017'
     c.fillRect(rand() * 1024, rand() * 1536, rand() * 5, rand() ** 4 * 25)
   }
   c.globalCompositeOperation = 'destination-out'
   c.fillStyle = '#000'
   for (let x = -5; x < 1030; x += 5) {
-    const length = 13 + rand() ** 6 * 68 + (1 + sin(x * 0.03)) * 37
+    const length = 16 + rand() ** 5 * 95 + (1 + sin(x * 0.027)) * 51 + (1 + sin(x * 0.01)) * 31
     c.fillRect(x, 1536 - length, 6, length)
   }
-  for (let i = 0; i < 50; i++) {
+  for (let i = 0; i < 61; i++) {
     const x = rand() * 1024,
-      length = 65 + rand() ** 2 * 302
+      length = 59 + rand() ** 2 * 403
     c.beginPath()
     c.moveTo(x - 40 * rand(), 1536)
-    c.lineTo(x - 7, 1536 - length * 0.74)
-    c.lineTo(x + 9, 1536 - length)
-    c.lineTo(x + 16 * rand(), 1536)
+    const width = rand() * 29
+    for (let j = 0; j <= 28; j++) {
+      const t = j / 28
+      c.lineTo(x + 11 * sin(t * 7) - (1 - t) * width - 12 * rand(), 1536 - length * t)
+    }
+    for (let j = 28; j >= 0; j--) {
+      const t = j / 28
+      c.lineTo(x + 11 * sin(t * 7) + 0.31 * width * (1 - t) + 7 * rand(), 1536 - length * t)
+    }
     c.fill()
   }
   for (let i = 0; i < 75; i++) {
     c.beginPath()
     c.ellipse(rand() * 1024, 1260 + rand() * 250, 1 + rand() * 5, 2 + rand() * 20, 0, 0, TAU)
+    c.fill()
+  }
+  // Erode the selvedge and open a few longer tears adjacent to the hem.
+  for (let y = 100; y < 1536; y += 3) {
+    const wear = y / 1536
+    const bite = wear * wear * (7 + 39 * rand() + 24 * sin(y * 0.029))
+    c.fillRect(0, y, bite, 4)
+    c.fillRect(1024, y, -bite * 0.59, 4)
+  }
+  for (let j = 0; j < 156; j++) {
+    c.beginPath()
+    c.ellipse(rand() * 1024, 945 + rand() * 480, 1 + rand() * 7, 3 + rand() ** 2 * 51, -0.091, 0, TAU)
     c.fill()
   }
   return canvasMap(canvas)
@@ -188,6 +236,8 @@ class Part {
   }
 
   surface(color, nu, nv, sample, material = 'plate', close = false) {
+    const engraved = material === 'engraved'
+    if (engraved) material = 'plate'
     const geo = new THREE.BufferGeometry()
     const xyz = [],
       uv = [],
@@ -198,7 +248,7 @@ class Part {
         const u = j / nu,
           v = i / nv
         xyz.push(...sample(u, v, i, j))
-        uv.push(u, v)
+        uv.push(u, engraved ? v : 0.26 + 0.72 * v)
         if (i < nv && j < nu) {
           const a = i * stride + j,
             b = a + stride
@@ -310,175 +360,168 @@ class Part {
   }
 }
 
+// Several armor components share the same feature: a raised central rib
+// that tapers into a rolled lip or a point at the end of a plate.
+function rib(p, color, w, rows) {
+  for (const s of [-1, 1]) {
+    p.surface(color, 3, rows.length - 1, (u, v, i) => {
+      const [y, z, crownY, crownZ, width = w] = rows[i]
+      const f = (1 - u) ** 1.45
+      return [s * width * u, mix(y, crownY, f), mix(z, crownZ, f)]
+    })
+  }
+}
+
 function sallet() {
   const p = new Part()
-  // Blackened steel bowl, cut away beneath the visor.
-  p.rings(
-    iron,
-    [
-      [0.023, 0.122, 0.136],
-      [0.1, 0.143, 0.17],
-      [0.2, 0.15, 0.177],
-      [0.247, 0.144, 0.166],
-      [0.292, 0.12, 0.134],
-      [0.329, 0.073, 0.082],
-      [0.346, 0, 0],
-    ],
-    32,
-    'plate',
-    ([x, y, z], a, t) => {
-      const f = 1 + sin(PI * t) * 0.033 * cos(12 * a)
-      return [x * f, y, z * f]
-    },
-  )
-  p.rings(
-    0x090b10,
-    [
-      [0.118, 0.152, 0.192],
-      [0.2, 0.154, 0.195],
-    ],
-    24,
-    'cloth',
-  )
-  const beak = ([x, y, z], a) => {
-    const nose = max(0, -cos(a)) ** 9
-    return [x, y + 0.018 * cos(a), z - 0.046 * nose]
+  const shape = ([x, y, z], a, v) => {
+    const back = max(0, cos(a))
+    const flare = (1 - v) ** 4
+    return [x, y + 0.009 * cos(2 * a) * (1 - v), z + flare * back * 0.034]
   }
+  // Close-fitting skull, flared over the articulated nape.
   p.rings(
     steel,
     [
-      [0.006, 0.1, 0.126],
-      [0.043, 0.13, 0.145],
-      [0.125, 0.154, 0.186],
-      [0.15, 0.163, 0.206],
-      [0.154, 0.147, 0.185],
+      [0.01, 0.123, 0.138, 0.016],
+      [0.023, 0.125, 0.14, 0.016],
+      [0.074, 0.112, 0.132, 0.011],
+      [0.108, 0.112, 0.137, 0.009],
+      [0.176, 0.119, 0.146, 0.009],
+      [0.221, 0.115, 0.14, 0.007],
+      [0.25, 0.102, 0.121, 0.008],
+      [0.273, 0.082, 0.099, 0.009],
+      [0.293, 0.058, 0.071, 0.011],
+      [0.31, 0.024, 0.037, 0.012],
+      [0.315, 0, 0, 0.013],
     ],
-    32,
-    'plate',
-    beak,
-  )
-  p.rings(
-    gilt,
-    [
-      [0.143, 0.162, 0.205],
-      [0.152, 0.166, 0.208],
-    ],
-    32,
-    'plate',
-    beak,
+    40,
+    'engraved',
+    shape,
   )
   p.rings(
     brass,
     [
-      [0.182, 0.164, 0.205],
-      [0.198, 0.166, 0.206],
-      [0.221, 0.154, 0.185],
+      [0.008, 0.123, 0.137, 0.016],
+      [0.012, 0.13, 0.157, 0.02],
+      [0.019, 0.129, 0.164, 0.022],
+      [0.023, 0.125, 0.166, 0.02],
     ],
     32,
     'plate',
-    beak,
-  )
-  p.rings(
-    edge,
-    [
-      [0.196, 0.167, 0.208],
-      [0.203, 0.165, 0.204],
-    ],
-    32,
-    'plate',
-    beak,
+    shape,
   )
   p.rings(
     iron,
     [
-      [0.106, 0.14, 0.109, 0.078],
-      [0.15, 0.149, 0.129, 0.078],
-      [0.199, 0.151, 0.124, 0.078],
+      [0.181, 0.123, 0.148, 0.011],
+      [0.192, 0.122, 0.148, 0.011],
+      [0.198, 0.119, 0.144, 0.01],
     ],
-    24,
+    32,
   )
-
-  for (let i = 0; i < 3; i++) {
-    const y = 0.032 + i * 0.051
-    const back = ([x, h, z], a) => [x, h - 0.034 * cos(2 * a), z]
-    p.rings(
-      i === 2 ? steel : iron,
-      [
-        [y - 0.013, 0.145, 0.156, 0.038],
-        [y, 0.155, 0.166, 0.039],
-        [y + 0.056, 0.15, 0.145, 0.031],
-      ],
-      24,
-      'plate',
-      back,
-    )
-    p.rings(
-      i === 0 ? brass : edge,
-      [
-        [y - 0.005, 0.155, 0.165, 0.039],
-        [y + 0.006, 0.156, 0.167, 0.039],
-      ],
-      24,
-      'plate',
-      back,
-    )
+  p.rings(
+    brass,
+    [
+      [0.181, 0.124, 0.148, 0.012],
+      [0.186, 0.124, 0.148, 0.012],
+    ],
+    32,
+  )
+  // Hollow eye slit, beveled projecting visor, perforated bevor.
+  const visorPoint = (a, y, w, d, peak) => {
+    const c = cos(a)
+    return [sin(a) * w, y + 0.019 * (1 - c) - 0.011 * c ** 8, -c * d - peak * c ** 8]
   }
-
-  // Raised comb and swept gilded temple fins.
-  const comb = [
-    [0, 0.178, -0.25, 0.32],
-    [0, 0.25, -0.203],
-    [0, 0.326, -0.141],
-    [0, 0.373, -0.045],
-    [0, 0.382, 0.057],
-    [0, 0.337, 0.151],
-    [0, 0.26, 0.196],
-    [0, 0.16, 0.22, 0.15],
-  ]
-  p.ridge(bronze, 0.043, comb, 'plate', 6)
-  p.ridge(
-    gilt,
-    0.013,
-    comb.map(([x, y, z, r]) => [x, y + (y > 0.3 ? 0.034 : 0), z * 1.16, r]),
+  function visor(color, rows, layer) {
+    p.surface(color, 36, rows.length - 1, (u, v, i) => visorPoint((u - 0.5) * PI, ...rows[i]), layer)
+  }
+  visor(
+    0x060607,
+    [
+      [0.104, 0.124, 0.16, 0.021],
+      [0.189, 0.126, 0.164, 0.024],
+    ],
+    'cloth',
   )
+  visor(
+    steel,
+    [
+      [0.002, 0.096, 0.135, 0.013],
+      [0.016, 0.111, 0.148, 0.016],
+      [0.071, 0.126, 0.164, 0.03],
+      [0.118, 0.134, 0.173, 0.032],
+      [0.131, 0.134, 0.174, 0.031],
+      [0.134, 0.122, 0.16, 0.025],
+    ],
+    'engraved',
+  )
+  visor(brass, [
+    [0.118, 0.135, 0.175, 0.033],
+    [0.123, 0.135, 0.176, 0.033],
+  ])
+  visor(iron, [
+    [0.156, 0.127, 0.157, 0.029],
+    [0.159, 0.136, 0.174, 0.028],
+    [0.18, 0.133, 0.17, 0.025],
+    [0.216, 0.115, 0.134, 0.014],
+  ])
+  visor(gilt, [
+    [0.159, 0.136, 0.175, 0.029],
+    [0.165, 0.136, 0.175, 0.028],
+  ])
+  rib(p, iron, 0.025, [
+    [0.166, -0.174, 0.131, -0.205, 0.012],
+    [0.203, -0.14, 0.206, -0.174],
+    [0.25, -0.108, 0.262, -0.139],
+    [0.289, -0.061, 0.316, -0.074],
+    [0.309, 0.004, 0.369, 0.002],
+    [0.297, 0.07, 0.318, 0.09],
+    [0.26, 0.117, 0.269, 0.142],
+    [0.191, 0.151, 0.195, 0.175],
+    [0.078, 0.145, 0.077, 0.164, 0.018],
+    [0.021, 0.177, 0.018, 0.2, 0.009],
+  ])
+  p.ridge(brass, 0.005, [
+    [0, 0.135, -0.204],
+    [0, 0.206, -0.174],
+    [0, 0.262, -0.139],
+    [0, 0.316, -0.074],
+    [0, 0.37, 0.002, 0.18],
+    [0, 0.318, 0.09],
+    [0, 0.269, 0.142],
+    [0, 0.195, 0.175],
+    [0, 0.077, 0.164],
+    [0, 0.018, 0.201, 1.38],
+  ])
   for (const s of [-1, 1]) {
-    p.orb(bronze, s * 0.155, 0.153, 0, 0.023, 0.06, 0.06, 14)
-    p.orb(gilt, s * 0.17, 0.153, 0, 0.018, 0.031, 0.031)
-    p.orb(dark, s * 0.183, 0.153, 0, 0.01, 0.02, 0.02, 8)
-    p.ridge(brass, 0.009, [
-      [0, 0.114, 0.217],
-      [s * 0.091, 0.151, 0.19],
-      [s * 0.144, 0.187, 0.119, 0.24],
-    ])
-    p.orb(gilt, s * 0.09, 0.154, 0.188, 0.014, 0.014, 0.014, 8)
-    for (let i = 0; i < 3; i++) {
-      const wing = [
-        [s * 0.155, 0.148, -0.028, 0.5],
-        [s * 0.18, 0.216 - i * 0.014, 0.035 + i * 0.026],
-        [s * (0.198 + i * 0.003), 0.29 - i * 0.035, 0.123 + i * 0.019, 0.63],
-        [s * (0.215 - i * 0.006), 0.391 - i * 0.06, 0.18 + i * 0.031, 0.02],
-      ]
-      p.ridge(i === 0 ? brass : steel, 0.028, wing, 'plate', 4)
+    for (let i = 0; i < 6; i++) {
+      const a = s * (0.248 + i * 0.135)
       p.ridge(
-        gilt,
-        0.0055,
-        wing.map(([x, y, z, r = 1]) => [x + s * 0.018 * r, y, z + r * 0.01, r]),
-      )
-    }
-    p.ridge(brass, 0.008, [
-      [s * 0.114, 0.2, 0.148],
-      [s * 0.121, 0.259, 0.101],
-      [s * 0.074, 0.321, 0.056],
-      [0, 0.355, 0, 0.1],
-    ])
-    for (let i = 0; i < 4; i++) {
-      const a = PI + s * (0.26 + i * 0.18)
-      p.ridge(
-        0x15171e,
-        0.005,
-        [beak([sin(a) * 0.14, 0.061, cos(a) * 0.164], a), beak([sin(a) * 0.157, 0.123, cos(a) * 0.195], a)],
+        0x0d0b09,
+        0.0041,
+        [visorPoint(a, 0.056, 0.124, 0.164, 0.032), visorPoint(a, 0.105, 0.134, 0.175, 0.033)],
         'cloth',
       )
+    }
+    p.orb(iron, 0.126 * s, 0.166, -0.013, 0.014, 0.041, 0.041, 12)
+    p.orb(brass, 0.137 * s, 0.166, -0.013, 0.01, 0.024, 0.024, 10)
+    p.orb(steel, 0.145 * s, 0.166, -0.013, 0.007, 0.015, 0.015, 8)
+    p.ridge(brass, 0.006, [
+      [s * 0.11, 0.053, 0.062],
+      [s * 0.115, 0.117, 0.064],
+      [s * 0.119, 0.167, 0.048],
+      [s * 0.126, 0.222, 0.048, 0.1],
+    ])
+    p.ridge(bronze, 0.004, [
+      [s * 0.12, 0.173, 0.045],
+      [s * 0.09, 0.245, 0.074],
+      [s * 0.052, 0.287, 0.063],
+      [s * 0.02, 0.31, 0.039, 0.3],
+    ])
+    for (let i = 0; i < 3; i++) {
+      const a = s * (0.29 + i * 0.38)
+      p.orb(gilt, sin(a) * 0.123, 0.189, 0.012 + cos(a) * 0.149, 0.0065, 0.0065, 0.0065, 6)
     }
   }
   return p
@@ -489,292 +532,405 @@ function cuirass() {
   p.rings(
     mail,
     [
-      [-0.046, 0.213, 0.161],
-      [0.23, 0.185, 0.147],
-      [0.52, 0.255, 0.174],
-      [0.598, 0.192, 0.129],
-      [0.71, 0.115, 0.113],
+      [-0.042, 0.178, 0.126],
+      [0.149, 0.151, 0.125],
+      [0.346, 0.189, 0.136],
+      [0.508, 0.236, 0.15],
+      [0.596, 0.185, 0.124],
+      [0.739, 0.092, 0.092],
     ],
     20,
     'cloth',
   )
-  for (let i = 0; i < 3; i++) {
-    const y = 0.175 + 0.064 * i,
-      r = 0.184 + 0.012 * i
-    const arch = ([x, h, z], a) => [x, h - 0.036 * cos(2 * a), z]
+  // Articulated plackart. The edges dip toward the central breastbone.
+  const arch = ([x, y, z], a) => [x, y - 0.025 * cos(2 * a) - 0.021 * max(0, -cos(a)) ** 14, z]
+  for (let i = 0; i < 4; i++) {
+    const y = 0.113 + 0.059 * i,
+      r = 0.166 + 0.01 * i
     p.rings(
-      iron,
+      i === 3 ? steel : iron,
       [
-        [y, r, 0.158],
-        [y + 0.075, r + 0.014, 0.17],
+        [y, r, r * 0.83],
+        [y + 0.014, r + 0.006, r * 0.86],
+        [y + 0.063, r + 0.005, r * 0.88],
+        [y + 0.094, r, r * 0.86],
       ],
-      20,
+      24,
       'plate',
       arch,
     )
     p.rings(
-      i === 2 ? brass : edge,
+      i === 3 ? brass : edge,
       [
-        [y, r + 0.003, 0.162],
-        [y + 0.008, r + 0.004, 0.162],
+        [y, r, r * 0.84],
+        [y + 0.007, r + 0.006, r * 0.87],
       ],
-      20,
+      24,
       'plate',
       arch,
     )
+  }
+  const form = (p, a, t) => {
+    const [x, y, z] = arch(p, a)
+    const k = max(0, -cos(a))
+    return [x, y, z - k * (0.02 * k ** 14 + 0.004 * cos(22 * a)) * (1 - t)]
   }
   p.rings(
     steel,
     [
-      [0.251, 0.165, 0.173],
-      [0.36, 0.225, 0.205],
-      [0.464, 0.261, 0.212],
-      [0.527, 0.265, 0.186],
-      [0.611, 0.225, 0.145],
-      [0.655, 0.123, 0.143],
+      [0.267, 0.177, 0.157],
+      [0.288, 0.19, 0.172],
+      [0.336, 0.207, 0.177],
+      [0.405, 0.224, 0.181],
+      [0.466, 0.24, 0.179],
+      [0.51, 0.251, 0.168],
+      [0.568, 0.234, 0.145],
+      [0.607, 0.193, 0.132],
+      [0.645, 0.133, 0.115],
     ],
-    32,
+    48,
+    'engraved',
+    form,
+  )
+  p.rings(
+    brass,
+    [
+      [0.266, 0.18, 0.163],
+      [0.274, 0.186, 0.172],
+    ],
+    40,
     'plate',
-    ([x, y, z], a) => [x, y - 0.032 * cos(2 * a), z * (1 + 0.035 * cos(16 * a))],
+    arch,
   )
   for (const s of [-1, 1]) {
     for (let i = 0; i < 3; i++) {
-      const x = 0.092 + i * 0.052
-      p.ridge(i === 0 ? gilt : brass, 0.0065, [
-        [0, 0.228 + i * 0.047, -0.181, 0.2],
-        [s * x * 0.61, 0.342 + i * 0.041, -0.215 + i * 0.015],
-        [s * x, 0.469 + i * 0.022, -0.201 + i * 0.036],
-        [s * x * 1.06, 0.586, -0.146 + i * 0.034, 0.15],
+      const x = s * (0.069 + i * 0.049)
+      p.ridge(i === 0 ? brass : edge, 0.0048, [
+        [x * 0.192, 0.234, -0.181, 0.17],
+        [x * 0.51, 0.316, -0.184 + i * 0.007],
+        [x * 0.82, 0.412, -0.178 + i * 0.014],
+        [x, 0.502, -0.163 + i * 0.02],
+        [x * 1.17, 0.569, -0.115 + i * 0.024, 0.17],
       ])
     }
-    p.orb(bronze, s * 0.176, 0.57, -0.125, 0.053, 0.053, 0.028)
-    p.orb(gilt, s * 0.176, 0.57, -0.145, 0.039, 0.039, 0.015)
-  }
-  p.rings(dark, [
-    [0.563, 0.296, 0.209],
-    [0.626, 0.212, 0.174],
-    [0.679, 0.151, 0.146],
-  ])
-  p.rings(brass, [
-    [0.556, 0.301, 0.213],
-    [0.574, 0.294, 0.21],
-  ])
-  p.ridge(
-    wine,
-    0.046,
-    [
-      [-0.265, 0.575, 0.142],
-      [-0.16, 0.606, 0.211],
-      [0, 0.587, 0.246],
-      [0.157, 0.609, 0.211],
-      [0.251, 0.58, 0.14],
-    ],
-    'cloth',
-    8,
-  )
-  for (const s of [-1, 1]) {
-    p.orb(bronze, s * 0.21, 0.573, 0.205, 0.046, 0.047, 0.033)
-    p.orb(gilt, s * 0.21, 0.573, 0.224, 0.033, 0.033, 0.022)
-    p.orb(wine, s * 0.21, 0.573, 0.244, 0.019, 0.021, 0.012, 6)
-  }
-  for (let i = 0; i < 4; i++) {
-    const y = 0.604 + i * 0.028,
-      w = 0.217 - 0.012 * i
-    p.rings(
-      i % 2 ? wine : 0x991d29,
+    p.ridge(
+      hide,
+      0.028,
       [
-        [y - 0.02, w - 0.02, w - 0.044],
-        [y, w, w - 0.018],
-        [y + 0.035, w - 0.027, w - 0.033],
+        [s * 0.175, 0.508, -0.118],
+        [s * 0.178, 0.578, -0.097],
+        [s * 0.172, 0.614, -0.015],
+        [s * 0.178, 0.582, 0.1],
       ],
-      22,
       'cloth',
-      ([x, h, z], a) => [x, h + 0.032 * sin(a + 3 * i) + 0.008 * sin(a * 5 + i), z],
+      6,
     )
+    p.orb(brass, s * 0.177, 0.518, -0.13, 0.024, 0.026, 0.014)
+  }
+  // Nested gorget plates protect the neck without covering the chin.
+  p.rings(
+    iron,
+    [
+      [0.546, 0.205, 0.17],
+      [0.562, 0.212, 0.174],
+      [0.61, 0.165, 0.136],
+      [0.632, 0.117, 0.116],
+    ],
+    28,
+    'engraved',
+    arch,
+  )
+  p.rings(
+    brass,
+    [
+      [0.543, 0.206, 0.171],
+      [0.549, 0.21, 0.175],
+    ],
+    28,
+    'plate',
+    arch,
+  )
+  for (let i = 0; i < 3; i++) {
+    const y = 0.604 + i * 0.034,
+      r = 0.145 - i * 0.01
+    p.rings(
+      iron,
+      [
+        [y, r + 0.009, r],
+        [y + 0.009, r + 0.007, r],
+        [y + 0.039, r - 0.011, r - 0.009],
+      ],
+      24,
+    )
+    p.rings(
+      edge,
+      [
+        [y, r + 0.009, r],
+        [y + 0.004, r + 0.009, r + 0.002],
+      ],
+      24,
+    )
+  }
+  // Crossed folds roll out of the fastenings, then merge into the animated panel.
+  for (let i = 0; i < 4; i++) {
+    const fold = []
+    for (let j = 0; j <= 14; j++) {
+      const u = j / 14,
+        arc = sin(PI * u)
+      fold.push([
+        0.451 * u - 0.228,
+        0.606 + 0.044 * u - arc * (0.033 + i * 0.027),
+        0.101 + 0.101 * arc + 0.013 * i,
+        0.49 + arc * 0.56,
+      ])
+    }
+    p.ridge(i % 2 ? wine : 0x721924, 0.026, fold, 'cloth', 7)
   }
   return p
 }
 
 function waist() {
   const p = new Part()
-  p.rings(
-    wine,
-    [
-      [-0.326, 0.305, 0.252],
-      [-0.278, 0.29, 0.253],
-      [0.051, 0.205, 0.158],
-    ],
-    32,
-    'cloth',
-    ([x, y, z], a, t) => [
-      x * (1 + 0.05 * sin(12 * a)),
-      y + (1 - t) * 0.07 * cos(4 * a),
-      z * (1 + 0.05 * sin(12 * a)),
-    ],
-  )
-  for (let i = 0; i < 4; i++) {
-    const y = 0.053 - i * 0.062,
-      r = 0.222 + i * 0.023
-    const curve = ([x, h, z], a) => [x, h + 0.034 * cos(4 * a), z]
-    p.rings(
-      i % 2 ? dark : iron,
-      [
-        [y - 0.067, r + 0.02, r * 0.82],
-        [y + 0.018, r - 0.004, r * 0.78],
-      ],
-      24,
-      'plate',
-      curve,
-    )
-    p.rings(
-      i === 3 ? brass : steel,
-      [
-        [y - 0.067, r + 0.021, r * 0.83],
-        [y - 0.056, r + 0.021, r * 0.83],
-      ],
-      24,
-      'plate',
-      curve,
-    )
-    for (const s of [-1, 1]) {
-      for (const d of [-1, 1]) p.orb(gilt, s * r * 0.82, y - 0.058, d * r * 0.524, 0.012, 0.012, 0.012, 6)
-    }
+  // A split riding coat allows the two tassets to follow their own thighs.
+  const split = ([x, y, z], a, t) => {
+    const f = 1 + 0.043 * sin(12 * a + t) + 0.027 * cos(17 * a)
+    return [x * f, y + (1 - t) * (0.178 * abs(cos(a)) ** 13 + 0.014 * cos(9 * a)), z * f]
   }
-  const tilt = ([x, y, z]) => [x, y - 0.222 * x, z]
+  p.rings(
+    0x3e1619,
+    [
+      [-0.356, 0.264, 0.186],
+      [-0.265, 0.25, 0.178],
+      [-0.162, 0.234, 0.157],
+      [0.042, 0.19, 0.127],
+    ],
+    52,
+    'cloth',
+    split,
+  )
+  for (let i = 0; i < 3; i++) {
+    const y = 0.071 - i * 0.056,
+      r = 0.19 + i * 0.017
+    const curve = ([x, h, z], a) => [x, h + 0.014 * cos(4 * a) - 0.021 * cos(2 * a), z]
+    p.rings(
+      iron,
+      [
+        [y - 0.062, r + 0.021, r * 0.82],
+        [y - 0.052, r + 0.019, r * 0.82],
+        [y + 0.002, r, r * 0.786],
+        [y + 0.035, r - 0.006, r * 0.75],
+      ],
+      28,
+      'engraved',
+      curve,
+    )
+    p.rings(
+      i === 2 ? brass : edge,
+      [
+        [y - 0.064, r + 0.021, r * 0.82],
+        [y - 0.057, r + 0.022, r * 0.827],
+      ],
+      28,
+      'plate',
+      curve,
+    )
+  }
+  const tilt = ([x, y, z]) => [x, y - 0.211 * x, z]
   p.rings(
     hide,
     [
-      [0.031, 0.243, 0.195],
-      [0.115, 0.216, 0.177],
+      [0.023, 0.218, 0.179],
+      [0.036, 0.222, 0.18],
+      [0.107, 0.201, 0.164],
+      [0.114, 0.193, 0.159],
     ],
-    24,
+    32,
     'cloth',
     tilt,
   )
-  for (const y of [0.031, 0.108]) {
-    const w = 0.26 - 0.32 * y
+  for (const y of [0.03, 0.099]) {
+    const w = 0.235 - 0.29 * y
     p.rings(
-      brass,
+      bronze,
       [
-        [y, w, w * 0.8],
-        [y + 0.008, w, w * 0.8],
+        [y, w, w * 0.811],
+        [y + 0.007, w, w * 0.811],
       ],
-      24,
+      32,
       'plate',
       tilt,
     )
   }
-  p.ridge(gilt, 0.012, [
-    [-0.062, 0.137, -0.18],
-    [0.063, 0.107, -0.18],
-    [0.063, 0.014, -0.198],
-    [-0.062, 0.045, -0.198],
-    [-0.062, 0.137, -0.18],
+  for (let i = 0; i < 14; i++) {
+    const a = ((i + 0.5) * TAU) / 14
+    const v = tilt([0.215 * sin(a), 0.071, 0.177 * cos(a)])
+    p.orb(brass, ...v, 0.009, 0.009, 0.009, 6)
+  }
+  p.ridge(brass, 0.009, [
+    [-0.053, 0.121, -0.169],
+    [0.056, 0.101, -0.169],
+    [0.056, 0.017, -0.185],
+    [-0.053, 0.04, -0.185],
+    [-0.053, 0.121, -0.169],
   ])
-  p.orb(hide, 0.216, 0.006, 0.146, 0.083, 0.12, 0.074, 8, 'cloth')
-  p.orb(brass, 0.276, 0.002, 0.195, 0.02)
+  p.ridge(gilt, 0.006, [
+    [-0.054, 0.081, -0.181],
+    [0.021, 0.066, -0.186],
+  ])
+  p.rings(
+    hide,
+    [
+      [-0.104, 0.047, 0.039, 0.115, 0.202],
+      [-0.086, 0.072, 0.052, 0.115, 0.202],
+      [0.02, 0.064, 0.062, 0.109, 0.194],
+      [0.062, 0.043, 0.047, 0.11, 0.186],
+      [0.074, 0, 0, 0.11, 0.186],
+    ],
+    10,
+    'cloth',
+  )
+  p.orb(brass, 0.238, 0, 0.161, 0.012)
   return p
 }
 
 function pauldron(s) {
   const p = new Part()
-  // Overlapping lames. The outward point sweeps up to clear the upper arm.
-  const flute = ([x, y, z], a, v) => {
-    const f = 1 + 0.043 * cos(12 * a) * (1 - v)
-    return [x * f, y + 0.027 * s * sin(a) + 0.008 * cos(4 * a), z * f]
+  const bell = ([x, y, z], a, v) => {
+    const outer = s * sin(a)
+    const lip = (1 - v) ** 2
+    const f = 1 + 0.014 * cos(12 * a) * (1 - v)
+    return [x * f - 0.024 * s * v, y + (0.026 * outer - 0.012 * cos(a * 4)) * lip, z * f]
   }
-  for (let i = 0; i < 3; i++) {
-    const r = 0.139 + i * 0.024,
-      y = -0.172 + i * 0.059
-    p.rings(
-      i === 2 ? steel : iron,
-      [
-        [y, r, r * 1.053],
-        [y + 0.044, r - 0.009, r * 1.04],
-        [y + r * 0.81, r * 0.68, r * 0.77],
-        [y + r * 1.06, r * 0.42, r * 0.5],
-        [y + r * 1.16, 0, 0],
-      ],
-      24,
-      'plate',
-      flute,
-    )
-    p.rings(
-      i === 2 ? gilt : brass,
-      [
-        [y - 0.015, r - 0.005, r * 1.04],
-        [y - 0.005, r + 0.007, r * 1.08],
-        [y + 0.012, r + 0.005, r * 1.075],
-      ],
-      24,
-      'plate',
-      flute,
-    )
+  // A single swept shoulder cap. The smaller lames underneath turn with the humerus.
+  p.rings(
+    steel,
+    [
+      [-0.061, 0.158, 0.196],
+      [-0.052, 0.161, 0.199],
+      [-0.028, 0.158, 0.198],
+      [0.019, 0.149, 0.188],
+      [0.05, 0.135, 0.172],
+      [0.084, 0.118, 0.156],
+      [0.104, 0.091, 0.132],
+      [0.123, 0.062, 0.101],
+      [0.138, 0.031, 0.053],
+      [0.142, 0, 0],
+    ],
+    40,
+    'engraved',
+    bell,
+  )
+  const lip = []
+  for (let j = 0; j <= 40; j++) {
+    const a = (TAU * j) / 40
+    lip.push(bell([sin(a) * 0.159, -0.061, cos(a) * 0.197], a, 0))
   }
-  for (let i = -3; i <= 3; i++) {
-    const a = (i * PI) / 6,
-      x = cos(a) * s,
-      z = sin(a)
-    const y = 0.027 * cos(a) + 0.008 * cos(4 * a) - 0.053
-    p.ridge(i % 2 ? edge : brass, 0.008, [
-      [x * 0.194, y + 0.009, z * 0.206, 0.05],
-      [x * 0.187, y + 0.043, z * 0.2],
-      [x * 0.132, y + 0.157, z * 0.146],
-      [x * 0.08, y + 0.2, z * 0.094],
-      [0, y + 0.219, 0, 0.05],
-    ])
-    p.orb(gilt, x * 0.191, y + 0.037, z * 0.204, 0.012, 0.012, 0.012, 6)
+  p.ridge(brass, 0.0052, lip, 'plate', 6)
+  p.ridge(
+    bronze,
+    0.003,
+    lip.map(([x, y, z]) => [x * 1.012, y + 0.014, z * 1.012]),
+  )
+  for (let j = 0; j <= 8; j++) {
+    const a = (j * PI) / 8
+    const [x, y, z] = bell([s * sin(a) * 0.161, -0.036, cos(a) * 0.197], s * a, 0.1)
+    p.orb(gilt, x, y, z, 0.0067, 0.0067, 0.0067, 6)
   }
+  // A rolled longitudinal ridge along the upper edge facing the gorget.
+  const spine = []
+  for (let i = 0; i <= 20; i++) {
+    const a = (i * PI) / 20
+    spine.push([-s * (0.063 - 0.037 * sin(a)), -0.039 + 0.19 * sin(a), 0.182 * cos(a), 0.18 + 0.87 * sin(a)])
+  }
+  p.ridge(iron, 0.017, spine, 'plate', 7)
   p.ridge(
     brass,
-    0.024,
-    [
-      [s * 0.18, 0.007, 0],
-      [s * 0.161, 0.111, 0.02],
-      [s * 0.072, 0.174, 0.053],
-      [s * 0.051, 0.232, 0.11, 0.01],
-    ],
-    'plate',
-    4,
+    0.004,
+    spine.map(([x, y, z, r]) => [x, y + r * 0.014, z * 1.047, r]),
   )
   return p
 }
 
-function upperLimb(isLeg) {
+function upperLimb(isLeg, s) {
   const p = new Part()
-  const r = isLeg ? 0.112 : 0.085,
+  const r = isLeg ? 0.092 : 0.069,
     y = isLeg ? -0.448 : -0.323
   p.rings(
     mail,
     [
-      [y - 0.067, r * 0.54],
-      [y, r * 0.85],
-      [y * 0.63, r * 0.91],
-      [0, r],
+      [y - 0.043, r * 0.68],
+      [y, r * 0.89],
+      [y + 0.053, r * 0.86],
+      [y * 0.6, r],
+      [-0.054, r * 1.16],
+      [0.026, r],
     ],
-    12,
+    16,
     'cloth',
   )
   p.rings(
     iron,
     [
-      [y + 0.045, r * 0.89],
-      [y + 0.079, r * 0.94],
-      [y * 0.57, r * 1.09],
-      [-0.11, r * 1.17],
+      [y + 0.063, r * 0.93],
+      [y + 0.089, r * 0.964],
+      [y * 0.62, r * 1.064],
+      [y * 0.42, r * 1.19],
+      [-0.053, r * 1.16],
     ],
-    12,
+    16,
+    'engraved',
   )
-  for (let i = 0; i < 2; i++) {
-    const w = r * (0.94 + i * 0.08),
-      h = y + 0.053 + 0.047 * i
+  const sculpt = ([x, h, z], a) => {
+    const outer = sin(a) * s
+    return [
+      x * (1 + 0.024 * cos(10 * a)),
+      h - 0.021 * outer + 0.014 * cos(4 * a),
+      z * (1 + 0.023 * cos(12 * a)),
+    ]
+  }
+  for (let i = 0; i < 3; i++) {
+    const w = isLeg ? 0.117 + i * 0.007 : 0.089 + i * 0.014
+    const h = isLeg ? -0.265 + i * 0.069 : -0.216 + i * 0.052
+    const d = w * (isLeg ? 1.15 : 1.21)
     p.rings(
-      i ? bronze : brass,
+      i === 2 ? steel : iron,
       [
-        [h, w],
-        [h + 0.017, w + 0.003],
+        [h, w, d],
+        [h + 0.01, w + 0.002, d],
+        [h + 0.054, w - 0.005, d - 0.01],
+        [h + 0.108, w - 0.015, d - 0.024],
       ],
-      12,
+      24,
+      'engraved',
+      sculpt,
+    )
+    p.rings(
+      i === 1 ? edge : brass,
+      [
+        [h, w + 0.002, d + 0.002],
+        [h + 0.006, w + 0.003, d + 0.003],
+      ],
+      24,
+      'plate',
+      sculpt,
+    )
+    for (const sign of [-1, 1]) {
+      const a = s * (sign > 0 ? 0.89 : PI - 0.89)
+      p.orb(gilt, ...sculpt([w * sin(a), h + 0.017, d * cos(a)], a), 0.006, 0.006, 0.006, 6)
+    }
+  }
+  if (isLeg) {
+    // Scalloped lower edge of the mail shirt peeking beneath the hip plates.
+    p.rings(
+      0x393339,
+      [
+        [-0.339, 0.115, 0.129],
+        [-0.302, 0.117, 0.134],
+        [-0.225, 0.112, 0.13],
+      ],
+      24,
+      'cloth',
+      sculpt,
     )
   }
   return p
@@ -782,100 +938,256 @@ function upperLimb(isLeg) {
 
 function lowerLimb(isLeg, s) {
   const p = new Part()
-  const r = isLeg ? 0.097 : 0.083,
-    y = isLeg ? -0.442 : -0.313
+  // Anatomically tapered calf and forearm. The convex side is offset away
+  // from the shin to leave room for the calf muscle.
+  const rows = isLeg
+    ? [
+        [-0.45, 0.071, 0.077],
+        [-0.417, 0.069, 0.074],
+        [-0.35, 0.059, 0.068, 0.004],
+        [-0.299, 0.062, 0.071, 0.007],
+        [-0.237, 0.073, 0.083, 0.013],
+        [-0.174, 0.083, 0.099, 0.014],
+        [-0.133, 0.09, 0.101, 0.011],
+        [-0.088, 0.087, 0.089],
+        [-0.043, 0.076, 0.079],
+      ]
+    : [
+        [-0.286, 0.068, 0.069],
+        [-0.263, 0.061, 0.067],
+        [-0.245, 0.054, 0.057],
+        [-0.196, 0.054, 0.059],
+        [-0.15, 0.063, 0.068],
+        [-0.101, 0.069, 0.079],
+        [-0.056, 0.071, 0.078],
+        [-0.015, 0.066, 0.066],
+      ]
   const face = isLeg ? -1 : 1
+  const flute = ([x, h, z], a) => {
+    const peak = 0.012 * max(0, face * cos(a)) ** 16
+    return [x, h, z + face * peak + 0.0024 * cos(9 * a)]
+  }
+  p.rings(steel, rows, 28, 'engraved', flute)
+  const [y, rx, rz] = rows[0]
   p.rings(
-    steel,
+    brass,
     [
-      [y, r * 0.62],
-      [y * 0.72, r * 0.71],
-      [y * 0.47, r * 0.89],
-      [y * 0.3, r],
-      [-0.054, r * 0.86],
-      [0, r * 0.9],
+      [y - 0.005, rx, rz],
+      [y, rx + 0.003, rz + 0.003],
+      [y + 0.006, rx, rz],
     ],
-    12,
+    24,
     'plate',
-    ([x, h, z], a) => [x, h, z * (1.05 + 0.14 * cos(6 * a))],
+    flute,
   )
-  p.orb(iron, 0, 0, face * 0.036, r * 1.08, r * 1.16, r * 1.06)
-  p.ridge(brass, r * 0.084, [
-    [0, r, face * 0.09, 0.1],
-    [0, 0, face * (r + 0.04)],
-    [0, -r, face * 0.106],
-    [0, y * 0.52, face * r],
-    [0, y, face * r * 0.71, 0.08],
-  ])
-  p.orb(bronze, s * r, 0, 0, 0.022, 0.056, 0.054)
-  p.orb(gilt, s * (r + 0.016), 0, 0, 0.018, 0.034, 0.032, 8)
-  for (const h of [y + 0.012, y * 0.76, y * 0.32]) {
-    const w = r * (1.27 + (0.52 * h) / -y)
+  for (const sign of [-1, 1]) {
+    const a = (isLeg ? PI : 0) + sign * 0.53
+    const lines = rows.map(([h, w, d, z = 0]) => flute([w * sin(a), h, z + d * cos(a)], a))
+    p.ridge(sign === s ? edge : brass, 0.0034, lines)
+  }
+  if (isLeg) {
+    for (const i of [2, 5]) {
+      const [h, x, z, off] = rows[i]
+      p.rings(
+        hide,
+        [
+          [h, x + 0.003, z + 0.004, off],
+          [h + 0.017, x + 0.007, z + 0.007, off],
+        ],
+        16,
+        'cloth',
+        flute,
+      )
+      p.orb(brass, s * (x + 0.005), h + 0.008, off, 0.007, 0.012, 0.019, 8)
+    }
+  } else {
     p.rings(
-      h === y * 0.76 ? dark : brass,
+      dark,
       [
-        [h, w],
-        [h + 0.017, w + 0.003],
+        [-0.332, 0.052],
+        [-0.301, 0.053],
+        [-0.244, 0.051],
       ],
-      12,
+      16,
+    )
+    p.rings(
+      iron,
+      [
+        [-0.258, 0.063],
+        [-0.238, 0.067],
+        [-0.198, 0.068],
+        [-0.177, 0.074],
+      ],
+      24,
+      'engraved',
+    )
+    p.rings(
+      brass,
+      [
+        [-0.181, 0.075],
+        [-0.175, 0.075],
+      ],
+      24,
     )
   }
+
+  // Knee and elbow shells sweep to a central point with a separate side fan.
+  const r = isLeg ? 0.095 : 0.079
+  const shell = ([x, h, z], a, v) => {
+    const peak = max(0, face * cos(a))
+    const point = peak ** 6 * sin(PI * v)
+    return [x, h + 0.022 * cos(2 * a) * (v * 2 - 1), z + face * (0.024 * peak + 0.019 * point)]
+  }
+  p.rings(
+    iron,
+    [
+      [-r, r * 0.91, r * 0.94],
+      [-r * 0.83, r * 1.018, r],
+      [-r * 0.39, r * 1.052, r],
+      [0, r * 1.08, r * 1.055],
+      [r * 0.47, r * 1.024, r],
+      [r * 0.79, r * 0.98, r * 0.81],
+      [r * 0.839, r * 0.78, r * 0.74],
+    ],
+    24,
+    'engraved',
+    shell,
+  )
+  const seam = []
+  for (let i = 0; i <= 16; i++) {
+    const a = (i * PI) / 16
+    seam.push([cos(a) * r * 1.08, -0.025 * sin(a) ** 4, face * (r * 1.08 * sin(a) + 0.044 * sin(a) ** 4)])
+  }
+  p.ridge(brass, 0.0042, seam)
+  const fan = (a, t) => [
+    s * (r * 1.13 - t * t * 0.023),
+    r * t * cos(a) * 0.99,
+    r * t * sin(a) * 1.08 - face * (0.025 + 0.047 * t * abs(sin(a)) ** 3),
+  ]
+  p.surface(steel, 24, 4, (u, v) => fan(TAU * u, 1 - v), 'engraved', true)
+  p.ridge(
+    brass,
+    0.004,
+    Array.from({ length: 25 }, (_, i) => fan((TAU * i) / 24, 1)),
+  )
+  p.orb(brass, s * (r * 1.13), 0, -face * 0.025, 0.009, 0.018, 0.018, 8)
   return p
 }
 
 function gauntlet(s) {
   const p = new Part()
-  p.orb(dark, 0, 0, 0, 0.068, 0.082, 0.073)
+  p.orb(hide, s * 0.013, 0, 0.009, 0.046, 0.069, 0.061, 12, 'cloth')
+  // Scaled hand plate with individually protected curled finger joints.
+  p.rings(
+    steel,
+    [
+      [-0.056, 0.025, 0.044, 0.004, s * 0.037],
+      [-0.042, 0.033, 0.057, 0.003, s * 0.038],
+      [0.014, 0.035, 0.064, 0, s * 0.04],
+      [0.047, 0.029, 0.061, 0.003, s * 0.04],
+      [0.054, 0.014, 0.047, 0.003, s * 0.04],
+    ],
+    16,
+    'engraved',
+  )
   for (let i = 0; i < 4; i++) {
-    const y = -0.045 + 0.029 * i
-    p.ridge(
-      i % 2 ? steel : iron,
-      0.019,
-      [
-        [0.055 * s, y, 0.009],
-        [0.047 * s, y, -0.059],
-        [0, y, -0.074],
-        [-0.052 * s, y, -0.053],
-        [-0.058 * s, y, 0.01],
-      ],
-      'plate',
-      6,
-    )
+    const y = -0.042 + 0.027 * i,
+      h = i === 0 ? 0.82 : 1
+    const a = [0.049 * s, y, -0.036 * h],
+      b = [0.015 * s, y + 0.001, -0.063 * h]
+    const c = [-0.029 * s, y + 0.001, -0.051 * h],
+      d = [-0.048 * s, y, -0.003]
+    p.ridge(dark, 0.013, [a, b, c, d])
+    for (const [start, end] of [
+      [a, b],
+      [b, c],
+      [c, d],
+    ]) {
+      const point = (t, r) => [mix(start[0], end[0], t), y, mix(start[2], end[2], t), r]
+      p.ridge(
+        i % 2 ? steel : iron,
+        0.015 * h,
+        [point(0, 0.71), point(0.16, 1), point(0.7, 0.969), point(0.89, 0.74)],
+        'plate',
+        6,
+      )
+    }
+    p.orb(steel, ...a, 0.021, 0.014, 0.021, 8)
+    p.orb(brass, 0.062 * s, y, -0.047 * h, 0.005, 0.005, 0.005, 6)
   }
-  p.ridge(brass, 0.02, [
-    [-0.04 * s, 0.028, 0.036],
-    [-0.052 * s, 0.042, -0.016],
-    [-0.021 * s, 0.026, -0.066],
-  ])
+  p.ridge(
+    iron,
+    0.022,
+    [
+      [0.018 * s, 0.045, 0.022],
+      [-0.026 * s, 0.058, 0.03],
+      [-0.054 * s, 0.046, 0],
+      [-0.051 * s, 0.021, -0.04, 0.76],
+      [-0.04 * s, 0.017, -0.045, 0.26],
+    ],
+    'plate',
+    8,
+  )
   return p
 }
 
 function sabaton() {
   const p = new Part()
+  const form = ([x, y, z], a) => [x * (1 - 0.1 * cos(a)), y, z]
   p.rings(
-    dark,
+    0x231e1b,
     [
-      [-0.114, 0, 0, -0.057],
-      [-0.114, 0.094, 0.173, -0.057],
-      [-0.075, 0.098, 0.179, -0.057],
-      [-0.017, 0.085, 0.145, -0.033],
-      [0.063, 0.071, 0.08],
+      [-0.114, 0, 0, -0.061],
+      [-0.114, 0.076, 0.155, -0.061],
+      [-0.1, 0.079, 0.158, -0.061],
+      [-0.085, 0.081, 0.161, -0.061],
+      [-0.049, 0.076, 0.145, -0.055],
+      [0.009, 0.066, 0.104, -0.024],
+      [0.081, 0.057, 0.058],
     ],
-    12,
+    20,
+    'cloth',
+    form,
   )
   p.rings(
     bronze,
     [
-      [-0.108, 0.099, 0.177, -0.057],
-      [-0.09, 0.099, 0.184, -0.057],
+      [-0.096, 0.081, 0.162, -0.061],
+      [-0.086, 0.082, 0.163, -0.061],
     ],
-    12,
+    20,
+    'plate',
+    form,
   )
-  for (let i = 0; i < 4; i++) {
-    const z = -0.16 + i * 0.052,
-      y = -0.062 + i * 0.02
-    p.orb(i % 2 ? steel : iron, 0, y, z, 0.094, 0.042, 0.085, 8)
+  p.rings(
+    iron,
+    [
+      [-0.081, 0.071, 0.1, 0.002],
+      [-0.067, 0.076, 0.107, -0.002],
+      [0.015, 0.068, 0.086],
+      [0.046, 0.064, 0.077],
+    ],
+    20,
+    'engraved',
+  )
+  // Segments extend over the instep and narrow into a tapered toe box.
+  for (let i = 0; i < 6; i++) {
+    const z = -0.239 + 0.037 * i
+    const shape = (u, t) => {
+      const a = PI * u,
+        depth = z + t * 0.047
+      const rx = 0.083 * (1 - smooth(-depth, 0.157, 0.266) * 0.72)
+      const h = 0.061 + 0.122 * smooth(depth, -0.159, 0.051) - 0.012 * t
+      return [rx * cos(a), -0.082 + h * sin(a) ** 0.8, depth - 0.008 * sin(a)]
+    }
+    p.surface(i % 2 ? iron : steel, 16, 3, shape)
+    p.ridge(
+      i === 0 || i === 5 ? brass : edge,
+      0.0034,
+      Array.from({ length: 13 }, (_, j) => shape(j / 12, 0)),
+    )
   }
+  p.orb(iron, 0, -0.055, -0.229, 0.039, 0.031, 0.027, 10)
   return p
 }
 
@@ -885,72 +1197,99 @@ function greatsword() {
   p.rings(
     hide,
     [
-      [-0.303, 0.033],
-      [0.15, 0.032],
+      [-0.241, 0.023],
+      [0.122, 0.024],
     ],
-    10,
+    12,
     'cloth',
   )
-  for (let i = 0; i < 13; i++) {
-    const y = i * 0.033 - 0.283
+  for (let i = 0; i < 14; i++) {
+    const y = i * 0.026 - 0.232
     p.rings(
-      i % 3 === 0 ? brass : bronze,
+      i % 4 ? bronze : brass,
       [
-        [y, 0.035],
-        [y + 0.009, 0.035],
+        [y, 0.025],
+        [y + 0.005, 0.025],
       ],
-      8,
+      10,
       'plate',
-      ([x, h, z]) => [x, h + 0.4 * x, z],
+      ([x, h, z]) => [x, h + 0.44 * x, z],
     )
   }
   p.rings(
-    gilt,
+    steel,
     [
-      [-0.408, 0],
-      [-0.352, 0.064],
-      [-0.315, 0.056],
-      [-0.299, 0.029],
-      [-0.27, 0.046],
+      [-0.341, 0],
+      [-0.307, 0.041],
+      [-0.282, 0.045],
+      [-0.253, 0.035],
+      [-0.24, 0.027],
+      [-0.226, 0.028],
     ],
-    8,
+    12,
+    'engraved',
   )
   p.rings(
     brass,
     [
-      [0.098, 0.041],
-      [0.135, 0.086],
-      [0.177, 0.093],
-      [0.23, 0.068],
+      [-0.303, 0.044],
+      [-0.291, 0.047],
+      [-0.285, 0.046],
     ],
-    8,
+    12,
+  )
+  p.rings(
+    brass,
+    [
+      [0.085, 0.026],
+      [0.104, 0.04],
+      [0.132, 0.047],
+      [0.181, 0.042],
+    ],
+    10,
   )
   for (const s of [-1, 1]) {
     p.ridge(
-      brass,
-      0.039,
+      iron,
+      0.033,
       [
-        [0, 0.154, 0],
-        [s * 0.128, 0.164, 0],
-        [s * 0.226, 0.203, 0, 0.71],
-        [s * 0.278, 0.258, 0, 0.05],
+        [0, 0.132, 0],
+        [s * 0.111, 0.133, 0, 0.83],
+        [s * 0.177, 0.141, 0, 0.747],
+        [s * 0.192, 0.144, 0, 0.87],
+        [s * 0.206, 0.145, 0, 0.92],
+      ],
+      'engraved',
+      8,
+    )
+    p.ridge(
+      gilt,
+      0.031,
+      [
+        [s * 0.191, 0.144, 0],
+        [s * 0.205, 0.145, 0],
+        [s * 0.209, 0.145, 0, 0],
       ],
       'plate',
-      6,
+      8,
     )
-    p.ridge(gilt, 0.014, [
-      [s * 0.015, 0.157, 0],
-      [s * 0.162, 0.132, 0],
-      [s * 0.221, 0.102, 0, 0.12],
-    ])
+    for (const d of [-1, 1]) {
+      p.ridge(brass, 0.0054, [
+        [0, 0.132, d * 0.035],
+        [s * 0.069, 0.135, d * 0.032],
+        [s * 0.129, 0.137, d * 0.027],
+        [s * 0.191, 0.145, d * 0.027],
+      ])
+    }
   }
+
   // Independent bevels and recessed central fuller catch different sky colors.
   const profiles = [
-    [0.196, 0.071],
-    [0.273, 0.095],
-    [0.365, 0.072],
-    [1.18, 0.059],
-    [1.37, 0.044],
+    [0.149, 0.05],
+    [0.185, 0.061],
+    [0.276, 0.054],
+    [1.18, 0.041],
+    [1.37, 0.032],
     [swordLength, 0],
   ]
   const strip = (x0, z0, x1, z1, color, material = 'blade') => {
@@ -966,34 +1305,33 @@ function greatsword() {
     )
   }
   for (const d of [-1, 1]) {
-    strip(-0.145, d * 0.21, 0.145, d * 0.21, 0x687d91)
+    strip(-0.145, d * 0.21, 0.145, d * 0.21, 0x646561)
     for (const s of [-1, 1]) {
       strip(0.145 * s, d * 0.21, 0.19 * s, d * 0.29, gilt, 'plate')
-      strip(0.19 * s, d * 0.29, 0.81 * s, d * 0.14, s === d ? 0xcae0ec : 0xa8bece)
+      strip(0.19 * s, d * 0.29, 0.81 * s, d * 0.14, s === d ? 0xcdd1d0 : 0xabadb3)
       strip(0.81 * s, d * 0.14, s, 0, 0xffffff)
-      p.ridge(brass, 0.016, [
-        [0, 0.146, 0.052 * d],
-        [s * 0.065, 0.266, 0.033 * d],
-        [0, 0.42, 0.026 * d, 0.04],
+      p.ridge(brass, 0.006, [
+        [0, 0.139, 0.035 * d],
+        [s * 0.044, 0.195, 0.016 * d],
+        [0, 0.382, 0.012 * d, 0.04],
       ])
     }
-    p.orb(gilt, 0, 0.198, d * 0.071, 0.047, 0.068, 0.024, 8)
-    p.orb(0x9f2026, 0, 0.198, d * 0.091, 0.029, 0.046, 0.012, 6)
+    p.orb(gilt, 0, 0.144, d * 0.039, 0.032, 0.043, 0.012, 8)
+    p.orb(iron, 0, 0.144, d * 0.048, 0.022, 0.031, 0.008, 6)
   }
   return p
 }
 
-function attachCape(parent) {
-  const w = 32,
-    h = 19
+function attachCape(parent, map) {
+  const w = 42,
+    h = 26
   const cloth = new THREE.PlaneGeometry(1, 1, w, h)
   cloth.attributes.position.setUsage(THREE.DynamicDrawUsage)
   cloth.attributes.normal.setUsage(THREE.DynamicDrawUsage)
-  const map = mantleMap()
   const colors = []
   for (let i = 0; i <= h; i++) {
     for (let j = 0; j <= w; j++) {
-      const shade = 0.8 + sin((j / w) * TAU * 5.5) * 0.2
+      const shade = 0.84 + sin((j / w) * TAU * 5.2) * 0.093 + cos(i * 0.384) * 0.045
       colors.push(shade, shade, shade)
     }
   }
@@ -1007,44 +1345,67 @@ function attachCape(parent) {
       roughness: 1,
       side: THREE.DoubleSide,
       alphaTest: 0.48,
-      emissive: 0x210308,
+      emissive: 0x100203,
     }),
   )
   cape.name = 'Crimson mantle'
   cape.castShadow = cape.receiveShadow = true
   parent.add(cape)
-  let drift = 0,
-    wake = 0,
-    tail = 0
+  const drift = new Float32Array(h + 1),
+    wake = new Float32Array(h + 1)
   return function flutter(time, dt, forward, side, yaw, tuck, death, ground, height) {
     const pos = cloth.attributes.position
-    const wind = 0.6 + 0.119 * sin(time * 1.72) + 0.073 * sin(time * 3.56)
-    // The middle panel responds to acceleration before the heavier hem.
-    drift = damp(drift, -side * 0.93 - yaw * 0.56, 11, dt || 1)
-    tail = damp(tail, drift, 6.8, dt || 1)
-    wake = damp(wake, max(0, forward) + 0.34 * abs(side), 7.3, dt || 1)
-    const loose = 1 - tuck * 0.87
+    // A cascade of damped sections carries a change of direction from the
+    // shoulders to the hem. Each section has a fixed arc length under load.
+    drift[0] = -0.96 * side - 0.57 * yaw
+    wake[0] = max(0, forward) + 0.39 * abs(side)
+    const loose = 1 - 0.88 * tuck
+    const length = (1.523 - 0.875 * tuck - death * 0.29) / h
+    const response = time === 0 ? 1 : dt / (dt + 0.012)
+    let x = -0.009,
+      y = 0.561,
+      z = 0.121
     for (let i = 0; i <= h; i++) {
       const v = i / h,
-        flow = v * v,
-        gust = sin(time * 4.8 - 7 * v)
-      const sway = mix(drift, tail, v)
-      const center = -0.027 + loose * (flow * (sway - wind * (1 - wake * 0.62)) - 0.184 * v)
-      const span = 0.27 + (0.35 - 0.38 * tuck) * v
-      const lift =
-        0.617 -
-        v * (1.51 - 0.78 * tuck - death * 0.32) +
-        flow * loose * (0.47 * wake + 0.25 * abs(sway) + gust * 0.08)
-      const depth = 0.13 + loose * (0.33 * v + sin(v * PI) * 0.091 + v * wake * 0.91)
+        curve = sin(v * PI)
+      const roll = sin(11 * v - 4.34 * time)
+      if (i) {
+        drift[i] += (drift[i - 1] - drift[i]) * response
+        wake[i] += (wake[i - 1] - wake[i]) * response
+        const wind = 0.574 + 0.149 * sin(1.75 * time - 6 * v) + 0.119 * roll
+        const dx = loose * (0.088 + 1.09 * v) * (drift[i] - wind * (1 - 0.54 * wake[i]))
+        const dz = 0.063 + loose * (0.527 * (1 - v) ** 9 + 0.22 + wake[i] * 0.85 + 0.164 * roll)
+        const dy = 1 - 0.25 * wake[i] * loose
+        const scale = length / sqrt(dx * dx + dy * dy + dz * dz)
+        x += scale * dx
+        y -= scale * dy
+        z += scale * dz
+      }
+      const span = 0.198 + loose * (0.314 * v + 0.075 * curve)
+      const twist = loose * (0.085 * sin(7 * v - time * 2.29) + 0.139 * drift[i])
+      const neck = (1 - v) ** 6
       for (let j = 0; j <= w; j++) {
-        const u = j / w
-        const crease = sin(TAU * 5.5 * u + gust * v * 0.83)
-        const wave = sin(13 * u + time * 3.7 - 9 * v)
-        const x = center + (2 * u - 1) * span + 0.055 * flow * wave * loose
-        const y = lift + flow * loose * (0.32 * (1 - u) ** 2 + 0.07 * wave + 0.04 * crease)
-        const z = depth + 0.093 * sin(PI * u) + (0.028 + 0.04 * v) * crease + 0.092 * v * wave * loose
-        const raise = max(0, 0.026 - height - ground.x * x - ground.y * y - ground.z * z)
-        pos.setXYZ(i * (w + 1) + j, x + ground.x * raise, y + ground.y * raise, z + ground.z * raise)
+        const u = j / w,
+          a = 2 * u - 1
+        const fold = u + 0.036 * sin(6 * u + v * 3) + 0.057 * sin(v * 5 - u * 3 + roll * 0.37)
+        const pleat = sin(TAU * 5.17 * fold) + 0.22 * cos(TAU * 9 * fold)
+        const wave = sin(12 * u + time * 4.3 - 9 * v) + 0.43 * cos(4 * u - time * 2.38 + 11 * v)
+        const hem = loose * v * v
+        const px = x + span * a + hem * (0.048 * wave - 0.052 * a ** 3)
+        const py =
+          y +
+          neck * (0.026 * u - 0.067 * sin(PI * u)) +
+          hem * (0.124 * (1 - u) ** 2 + 0.074 * wave + 0.038 * pleat) +
+          twist * a * curve * 0.29
+        const pz =
+          z +
+          0.089 * sin(u * PI) +
+          0.036 * curve +
+          loose * (0.019 + 0.037 * curve) * pleat +
+          v * twist * a +
+          hem * 0.083 * wave
+        const raise = max(0, 0.026 - height - ground.x * px - ground.y * py - ground.z * pz)
+        pos.setXYZ(i * (w + 1) + j, px + ground.x * raise, py + ground.y * raise, pz + ground.z * raise)
       }
     }
     pos.needsUpdate = true
@@ -1056,15 +1417,15 @@ function attachCape(parent) {
 function limb(parent, materials, s, leg) {
   const a = leg ? 0.448 : 0.323,
     b = leg ? 0.442 : 0.313
-  const upper = upperLimb(leg).mount(parent, materials, leg ? 'Cuisse' : 'Rerebrace')
+  const upper = upperLimb(leg, s).mount(parent, materials, leg ? 'Cuisse' : 'Rerebrace')
   const lower = lowerLimb(leg, s).mount(parent, materials, leg ? 'Greave' : 'Vambrace')
   const end = (leg ? sabaton() : gauntlet(s)).mount(parent, materials, leg ? 'Boot' : 'Gauntlet')
   const cap = leg ? null : pauldron(s).mount(parent, materials, 'Pauldron')
-  const pole = leg ? vec(s * 0.14, 0, -1) : vec(s * 0.68, -0.63, 1)
+  const pole = leg ? vec(s * 0.14, 0, -1) : vec(s * 0.48, -0.82, 1)
   const axis = vec(),
     normal = vec(),
     temp = vec()
-  const origin = upper.position.set(s * (leg ? 0.111 : 0.27), leg ? 0 : 0.542, 0)
+  const origin = upper.position.set(s * (leg ? 0.111 : 0.239), leg ? 0 : 0.557, 0)
   if (cap) cap.position.copy(origin)
   function place(target) {
     axis.subVectors(target, origin)
@@ -1084,25 +1445,24 @@ function limb(parent, materials, s, leg) {
   return { place, end, origin, pole }
 }
 
-export function createKnight() {
+export function createKnight({ grain = metalGrain(), mantle = mantleMap() } = {}) {
   const root = new THREE.Group()
   root.name = 'Knight'
   const hips = new THREE.Group()
   root.add(hips)
-  const grain = metalGrain()
   const mat = (options) =>
     new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, ...options })
   const materials = {
-    plate: mat({ metalness: 0.55, roughness: 0.43, map: grain, roughnessMap: grain }),
-    blade: mat({ metalness: 0.37, roughness: 0.29, map: grain, emissive: 0x1e2730 }),
+    plate: mat({ metalness: 0.674, roughness: 0.57, map: grain, roughnessMap: grain }),
+    blade: mat({ metalness: 0.52, roughness: 0.41, map: grain, emissive: 0x111315 }),
     cloth: mat({ roughness: 0.95, map: grain }),
     amber: mat({ emissive: 0xf3851c, emissiveIntensity: 2.2 }),
   }
   const belt = waist().mount(hips, materials, 'Fauld')
   const torso = cuirass().mount(hips, materials, 'Breastplate')
   const head = sallet().mount(torso, materials, 'Sallet')
-  head.position.set(0, 0.68, -0.016)
-  const flutter = attachCape(torso)
+  head.position.set(0, 0.695, -0.024)
+  const flutter = attachCape(torso, mantle)
   const right = limb(torso, materials, 1, false),
     left = limb(torso, materials, -1, false)
   const legs = [-1, 1].map((s) => ({
@@ -1116,7 +1476,7 @@ export function createKnight() {
   const tip = new THREE.Object3D(),
     base = new THREE.Object3D()
   tip.position.y = swordLength
-  base.position.y = 0.196
+  base.position.y = 0.15
   sword.add(tip, base)
   const flask = new Part()
     .orb(0xffbf3d, 0, -0.092, 0, 0.085, 0.089, 0.085, 10, 'amber')
@@ -1162,7 +1522,8 @@ export function createKnight() {
     const gap = low - root.matrixWorld.elements[13]
     hips.position.y += max(0.004 - gap, min(0, (0.04 - gap) * 0.82) * tuck)
   }
-  let lastMode = '',
+  let linked = false,
+    lastMode = '',
     lastCombo = 0,
     lastTime = 0,
     blendAge = 1,
@@ -1194,11 +1555,12 @@ export function createKnight() {
     const mode = moving ? 'locomotion' : action
     if (reset) {
       blendAge = 1
-      recoveringRoll = false
+      recoveringRoll = linked = false
       forward = side = steering = guard = speed = pace = gait = 0
       for (const leg of legs) leg.planted = false
     } else if (lastMode && (mode !== lastMode || (action === 'attack' && combo !== lastCombo))) {
       recoveringRoll = lastMode === 'dodge'
+      linked = mode === 'attack' && lastMode === 'attack' && combo !== lastCombo
       for (const q of joints) {
         q.from.copy(q.node.position)
         q.rot.copy(q.node.quaternion)
@@ -1216,15 +1578,23 @@ export function createKnight() {
       attacking = action === 'attack' || heavy
     const impact = heavy ? 0.57 : 0.44
     const swing = smooth(p, impact - 0.172, impact + 0.172)
-    const strike = attacking ? smooth(p, 0, impact - 0.16) * (1 - smooth(p, impact + 0.174, 1)) : 0
+    const windup = smooth(p, 0, impact - 0.16)
+    const followThrough = smooth(p, impact + 0.184, 1)
+    const strike = attacking ? windup * (1 - followThrough) : 0
+    // The second slash picks up exactly where the first one finished.
+    const grip = linked && combo === 1 ? mix(0.86, 1, windup) * (1 - followThrough) : strike
     const reverse = combo === 1 && !heavy ? -1 : 1
     const overhead = heavy || combo === 2
     const turn = (overhead ? 0.35 : 0.84) * (2 * swing - 1) * reverse * strike
-    const hurt = action === 'hurt' ? sin(PI * sqrt(p)) : 0
+    const hurt = action === 'hurt' ? smooth(p, 0, 0.146) * (1 - smooth(p, 0.146, 1)) : 0
+    const sinceBlock = time - (state.blockAt ?? -10)
+    const sinceParry = time - (state.parryAt ?? -10)
+    const block = smooth(sinceBlock, 0, 0.054) * (1 - smooth(sinceBlock, 0.054, 0.276))
+    const parry = smooth(sinceParry, 0, 0.059) * (1 - smooth(sinceParry, 0.087, 0.32))
     const death = action === 'death' ? smooth(p, 0, 0.9) : 0
     const heal = action === 'heal' ? smooth(p, 0, 0.43) * (1 - smooth(p, 0.69, 1)) : 0
-    const roll = action === 'dodge' ? smooth(p, 0.085, 0.875) : 0
-    const tuck = action === 'dodge' ? smooth(p, 0, 0.206) * (1 - smooth(p, 0.785, 1)) : 0
+    const roll = action === 'dodge' ? smooth(p, 0.076, 0.886) : 0
+    const tuck = action === 'dodge' ? smooth(p, 0, 0.214) * (1 - smooth(p, 0.761, 1)) : 0
     const breath = sin(time * 2.3)
     const F = state.forward ?? (state.speed || 0) * SPRINT,
       R = state.strafe || 0
@@ -1245,20 +1615,30 @@ export function createKnight() {
     const run = smooth(speed, 2.1, SPRINT)
     const lateral = abs(side)
     const drive = pace * (0.54 + run * 0.46)
-    const armBeat = cos(gait - 0.28) * drive
+    const armBeat = (cos(gait - 0.28) + 0.056 * sin(2 * gait)) * drive
     const weight = cos(gait - 0.96) * pace
     const shift = (0.053 - run * 0.018) * weight
     // Pelvis leads the stride, shoulders counter-rotate, gaze stays on the target.
     const pelvisYaw = cos(gait - 0.12) * forward * drive * 0.204 - drive * side * 0.27 + turn * 0.36
     const chestYaw =
-      turn - armBeat * forward * 0.25 - drive * side * 0.37 + steering * 0.12 - 0.24 * guard + 0.31 * hurt
+      turn +
+      0.19 * block -
+      0.51 * parry -
+      armBeat * forward * 0.232 -
+      drive * side * 0.37 +
+      steering * 0.12 -
+      0.24 * guard +
+      0.31 * hurt
     const lean =
       0.029 +
       drive * (0.12 + 0.18 * forward) +
-      0.09 * guard +
+      0.113 * guard -
+      0.131 * block +
+      0.119 * parry +
+      0.027 * cos(2 * gait - 0.88) * drive +
       0.91 * death +
       strike * (swing * (overhead ? 0.61 : 0.35) - 0.13) -
-      hurt * 0.5 -
+      hurt * (0.283 + 0.145 * sin(TAU * p)) -
       0.12 * heal
     const leanSide = -0.061 * weight - drive * side * 0.226 + steering * 0.154 + 0.13 * hurt + 0.19 * death
     const period = TAU / gaitRate(max(1, speed))
@@ -1271,9 +1651,11 @@ export function createKnight() {
       mix(0.972 + 0.005 * breath, strideHeight, pace) -
       0.48 * death -
       (0.075 - 0.042 * pace) * guard -
-      0.084 * strike -
+      (0.068 + 0.05 * swing) * strike -
+      0.071 * block -
+      0.042 * parry -
       0.092 * hurt
-    const lunge = strike * (0.19 * swing - 0.059) - 0.09 * hurt
+    const lunge = strike * (0.206 * swing - 0.062) - 0.091 * hurt - 0.065 * block + 0.058 * parry
 
     // Cross(up, travel) is the rolling axis, independent of the lock-on yaw.
     // Offset the pelvis about the center of the folded body, not the ankles.
@@ -1288,16 +1670,26 @@ export function createKnight() {
     hips.position.x += shift * (1 - tuck)
     hips.position.y += mix(height, rollingHeight, tuck)
     hips.position.z -= lunge
-    belt.rotation.set(0, pelvisYaw, 0.057 * weight)
+    belt.rotation.set(-0.053 * drive - 0.23 * tuck, pelvisYaw, 0.063 * weight + 0.05 * strike * reverse)
     torso.rotation.set(
       mix(-lean + 0.012 * breath, -1.18, tuck),
-      mix(chestYaw, rollAxis.z * 0.136, tuck),
-      leanSide * (1 - tuck),
+      mix(chestYaw, rollAxis.z * 0.136 + 0.155 * sin(TAU * roll), tuck),
+      leanSide * (1 - tuck) + tuck * 0.164 * cos(TAU * roll),
       'YXZ',
     )
     inverse.copy(torso.quaternion).invert()
     head.rotation.set(
-      mix(lean * 0.69 - 0.019 * breath - death * 1.13 + 0.34 * heal, -0.51, tuck),
+      mix(
+        lean * 0.69 +
+          0.093 * block -
+          0.086 * parry +
+          0.13 * hurt -
+          0.019 * breath -
+          death * 1.13 +
+          0.34 * heal,
+        -0.51,
+        tuck,
+      ),
       (-chestYaw * 0.74 + 0.105 * steering + 0.066 * sin(0.9 * time)) * (1 - tuck),
       -hurt * 0.29 - 0.54 * leanSide,
     )
@@ -1343,8 +1735,8 @@ export function createKnight() {
       leg.phase = cycle
       const bootPitch = pitch * pace
       const footYaw = -s * 0.144 - side * 0.383 * pace * (0.66 + s * side * 0.34)
-      // The bottom ring of the sabaton spans local z = -0.23 ... +0.116.
-      const pivot = bootPitch >= 0 ? 0.116 : -0.23
+      // The bottom ring of the sabaton spans local z = -0.216 ... +0.094.
+      const pivot = bootPitch >= 0 ? 0.094 : -0.216
       const soleY = 0.114 * cos(bootPitch) + pivot * sin(bootPitch)
       const soleZ = pivot * (1 - cos(bootPitch)) + 0.114 * sin(bootPitch)
       const strikeStep = s < 0 ? smooth(p, 0.03, impact) : smooth(p, impact, 0.88)
@@ -1354,7 +1746,14 @@ export function createKnight() {
         soleY - height + lift * pace + actionLift,
         mix(s * (0.124 + 0.19 * strike + 0.128 * guard), anchor.z, pace) + cos(footYaw) * soleZ + lunge,
       )
-      target.lerp(temp.set(s * 0.182, -0.218, 0.027 + s * 0.075), tuck)
+      target.lerp(
+        temp.set(
+          s * 0.17,
+          -0.207 + s * 0.029 * cos(TAU * roll),
+          0.027 + s * (0.076 + 0.076 * sin(TAU * roll)),
+        ),
+        tuck,
+      )
       target.lerp(temp.set(s * 0.166, -0.364, 0.433), death)
       leg.origin.set(s * 0.111 * cos(pelvisYaw), 0.005 * s * weight, -s * 0.111 * sin(pelvisYaw))
       leg.pole.set(s * 0.156 + side * pace * 0.53, 0.48 * tuck, -1)
@@ -1365,45 +1764,55 @@ export function createKnight() {
     // Author the blade arc in the actor's frame. Counter-rotating the wrist
     // against the chest keeps the center crossing on the damage frame.
     const pump = armBeat * forward
+    const recoil = sin(followThrough * PI) * (attacking ? 1 : 0)
+    const brace = smooth(guard, 0, 1)
     const follow = cos(gait - 0.64) * drive
-    let yaw = 1.91 + 0.37 * follow * forward + 0.43 * drive - 0.22 * steering
+    let yaw = 1.893 + 0.024 * sin(time * 1.39) + 0.316 * follow * forward + 0.489 * drive - 0.22 * steering
     let pitch = -0.556 + 0.024 * breath + drive * 0.31 - 0.104 * follow
     target.set(
-      0.456 - armBeat * side * 0.163,
-      0.024 + 0.012 * breath + 0.18 * drive + 0.148 * max(0, -pump),
-      0.083 + 0.344 * pump - 0.073 * drive,
+      0.388 + 0.034 * drive - armBeat * side * 0.106,
+      -0.013 + 0.011 * breath + 0.142 * drive + 0.126 * max(0, -pump),
+      0.023 + 0.009 * breath + 0.341 * pump - 0.102 * drive,
     )
     other.set(
-      -0.359 + armBeat * side * 0.164,
-      0.014 + drive * 0.15 + 0.252 * max(0, pump),
-      -0.185 - 0.46 * pump,
+      -0.32 + armBeat * side * 0.13,
+      -0.018 + drive * 0.138 + 0.213 * max(0, pump),
+      -0.152 - 0.412 * pump,
     )
     if (attacking) {
       const arc = (1 - 2 * swing) * reverse
       const attackYaw = overhead ? arc * 0.36 : arc * 1.68
       const attackPitch = overhead ? 2.32 - 3.05 * smooth(swing, 0, 0.798) : arc * 0.66 - 0.08
-      yaw = mix(yaw, attackYaw, strike)
-      pitch = mix(pitch, attackPitch, strike)
+      yaw = mix(yaw, attackYaw, grip)
+      pitch = mix(pitch, attackPitch, grip) + recoil * (reverse < 0 ? 0.173 : -0.142)
       target.lerp(
         temp.set(
-          0.155 + 0.507 * sin(attackYaw * 0.74),
+          0.155 + 0.471 * sin(attackYaw * 0.74),
           0.409 + 0.415 * sin(attackPitch),
-          -0.091 - 0.51 * cos(attackYaw * 0.74) * cos(attackPitch * 0.5),
+          -0.128 - 0.553 * cos(attackYaw * 0.74) * cos(attackPitch * 0.5),
         ),
-        strike,
+        grip,
       )
+      target.y += 0.089 * recoil
       other.lerp(temp.set(-0.591, 0.285, 0.293), strike)
     }
-    target.lerp(temp.set(0.299, 0.386 + 0.04 * weight, -0.478), guard)
+    target.lerp(
+      temp.set(
+        0.27 + 0.187 * parry,
+        0.373 + 0.024 * weight + 0.092 * block + 0.087 * parry,
+        -0.459 + 0.102 * block - 0.179 * parry,
+      ),
+      brace,
+    )
     target.lerp(temp.set(0.62, 0.241, 0.212), hurt)
     target.lerp(temp.set(0.347, 0.047, -0.444), tuck)
     target.lerp(temp.set(0.394, 0.048, -0.158), death)
     other.lerp(temp.set(-0.123, 0.63, -0.448), heal)
-    other.lerp(temp.set(-0.312, 0.445, -0.392), guard)
+    other.lerp(temp.set(-0.302 - 0.109 * parry, 0.398 + 0.051 * block, -0.327), brace)
     other.lerp(temp.set(-0.327, 0.138, -0.51), tuck)
     other.lerp(temp.set(-0.321, 0.126, -0.362), death)
-    yaw = mix(yaw, -0.916, guard)
-    pitch = mix(pitch, 0.962, guard)
+    yaw = mix(yaw, -0.926 + 1.493 * parry - 0.215 * block, brace)
+    pitch = mix(pitch, 0.868 + 0.216 * block - 0.451 * parry, brace)
     // Align the blade with the roll axis, away from the body and terrain.
     const sign = rollAxis.x > 0 ? 1 : -1
     yaw = mix(yaw, Math.atan2(abs(rollAxis.x), -sign * rollAxis.z), tuck)
@@ -1432,7 +1841,7 @@ export function createKnight() {
       other.lerp(temp.copy(right.end.position).addScaledVector(axis.applyQuaternion(inverse), -0.185), strike)
     }
     left.place(other)
-    left.end.rotation.set(heal * 1.31, 0, 0.128)
+    left.end.rotation.set(heal * 1.31 - drive * 0.51 - 0.128 * pump, -0.16 + pump * 0.192, 0.103)
     flask.visible = heal > 0.02
     if (blendAge < blendDuration) {
       const remaining = 1 - smooth(blendAge, 0, blendDuration)

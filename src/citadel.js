@@ -16,37 +16,112 @@ const ember = [0.34, 0.088, 0.012, 0, 0, 0]
 const mistRock = [0.022, 0.03, 0.043, 0.071, 0.058, 0.049]
 const snow = [0.057, 0.06, 0.073, 0.138, 0.12, 0.09]
 
-export function createCitadel() {
+// Share the sky's periodic map and simulation clock. The distant city uses
+// baked lighting, with one inexpensive layer of moving valley mist on top.
+function landscape(uniforms) {
+  return new THREE.ShaderMaterial({
+    uniforms,
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      uniform float time;
+      attribute float surface;
+      varying vec3 point;
+      varying vec3 tint;
+      varying float kind;
+      void main() {
+        vec3 p = position;
+        tint = color;
+        kind = surface;
+        if (kind > 2.0) {
+          float falloff = kind - 3.0;
+          float phase = 1.75 * p.x + 1.26 * p.z - 4.2 * time;
+          p.y += falloff * (0.21 * sin(phase) + 0.055 * sin(phase * 2.7));
+          p.xz += falloff * vec2(0.18, 0.47) * cos(phase * 0.72);
+          tint *= 0.95 + 0.25 * sin(phase);
+        }
+        point = p;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float time;
+      uniform float eclipse;
+      uniform sampler2D clouds;
+      varying vec3 point;
+      varying vec3 tint;
+      varying float kind;
+      void main() {
+        vec2 uv = vec2(point.x + point.z * 0.71, point.y + point.z * 0.034);
+        float distanceXZ = length(point.xz);
+        vec2 rockUV = vec2(point.x - point.z * 1.23 + point.y * 0.62, point.y * .28 + point.z * .14);
+        vec2 coord = mix(uv,rockUV,step(1.5,kind)) * vec2(0.045, 0.033);
+        // Use unwrapped azimuth for the distant ridges, so their detail
+        // never stretches into bands when a face is parallel to the view.
+        if (kind < -0.5) {
+          float azimuth = -1.0 - kind;
+          uv = vec2(azimuth * 1000. + point.y * .23,point.y);
+          coord = vec2(azimuth * 27.0 + point.y * .004, point.y * .009);
+        }
+        vec4 patina = texture2D(clouds,coord);
+        vec4 chips = texture2D(clouds, (uv + patina.rg * 0.76) * 0.29);
+        vec3 rgb = tint;
+        if (kind > 0.5 && kind < 1.5) {
+          vec2 courses = vec2(uv.x * 1.25, point.y * 2.6);
+          courses.x += 0.5 * mod(floor(courses.y), 2.0);
+          vec2 f = abs(fract(courses) - 0.5);
+          float joint = smoothstep(0.387, 0.5, max(f.x, f.y));
+          rgb *= 0.92 + 0.27 * patina.r + 0.18 * (chips.b - 0.5) - 0.14 * joint;
+        } else if (kind < -0.5 || (kind > 1.5 && kind < 2.5)) {
+          // Mineral seams and pale scree on sloping faces.
+          float detail = 0.46 * patina.g + 0.30 * patina.b + 0.24 * chips.r;
+          rgb *= .64 + .66 * detail;
+          rgb += vec3(0.125,0.138,0.16) * smoothstep(0.53,0.85,detail) * smoothstep(29.,81.,point.y);
+        }
+        float sun = pow(max(0.,dot(point.xz / distanceXZ, vec2(.158,-.987))),9.);
+        float layer = texture2D(clouds, vec2(uv.x * 0.009 + time * 0.004, point.y * 0.029 + point.z * 0.002)).r;
+        float mist = smoothstep(0.04, 0.88, layer) * (1.0 - smoothstep(0., 18. + distanceXZ * 0.12, point.y));
+        vec3 air = vec3(.18, .205, .247) + vec3(.43,.19,.039) * sun;
+        rgb = mix(rgb, air, mist * 0.28);
+        rgb *= mix(vec3(1.),vec3(1.21,.56,.52),eclipse);
+        gl_FragColor = vec4(rgb, 1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  })
+}
+
+export function createCitadel(uniforms) {
   const group = new THREE.Group()
   group.name = 'The outer city'
   let seed = 75134
   const rand = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296
   const range = (a, b) => a + (b - a) * rand()
-  const material = new THREE.MeshBasicMaterial({
-    vertexColors: true,
-    side: THREE.DoubleSide,
-    fog: false,
-  })
+  const material = landscape(uniforms)
   let positions = [],
     colors = [],
+    surfaces = [],
     indices = []
 
   function finish(name) {
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
+    geometry.setAttribute('surface', new THREE.Float32BufferAttribute(surfaces, 1))
     geometry.setIndex(indices)
     geometry.computeBoundingSphere()
     const mesh = new THREE.Mesh(geometry, material)
     mesh.name = name
+    mesh.renderOrder = 800 + group.children.length
     group.add(mesh)
     positions = []
     colors = []
+    surfaces = []
     indices = []
   }
 
-  // All scenery here is static. Bake directional lighting and aerial perspective
-  // into the vertices so even the distant crags cast no per-frame lighting cost.
+  // Bake directional lighting and aerial perspective into each vertex.
   function vertex(p, m, light, ao) {
     const [x, y, z] = p
     const d = sqrt(x * x + z * z)
@@ -57,6 +132,9 @@ export function createCitadel() {
     const glow = sun * (1 + 1.95 * angle ** 60)
     const k = ao / (1 + 0.22 * depth * depth)
     positions.push(x, y, z)
+    surfaces.push(
+      m === scarlet ? 3 + p[3] : m === mistRock || m === snow ? 2 : m === basalt || m === stone ? 1 : 0,
+    )
     colors.push(
       (m[0] + light * m[3]) * k + air * (0.038 + 0.081 * glow),
       (m[1] + light * m[4]) * k + air * (0.049 + 0.041 * glow),
@@ -159,6 +237,10 @@ export function createCitadel() {
     shaft(x, z, t - drum * 0.45, r, drum * 0.44, 0.94 * r, stone)
     shaft(x, z, t - drum * 0.41, 1.06 * r, r * 0.15, 1.06 * r, trim)
     shaft(x, z, t - 0.19 * r, r, r * 0.2, 1.09 * r, trim)
+    if (r > 1.4) {
+      shaft(x, z, t - 0.33 * r, 0.99 * r, 0.15 * r, 1.05 * r, basalt)
+      shaft(x, z, t - drum * 0.34, r, 0.069 * r, 1.05 * r, trim)
+    }
     spire(x, z, t, r * 1.11, height - drum)
     for (let i = 0; i < 8; i++) {
       const a = (i * PI) / 4
@@ -229,16 +311,17 @@ export function createCitadel() {
 
   // A ledge with fractured, tapering walls and a broken rim.
   function crag(x, z, y, r, n = 11) {
-    const angles = Array.from({ length: n }, (_, i) => (i * TAU) / n + range(-0.11, 0.11))
-    const rim = angles.map(() => range(0.7, 1.2))
+    const angles = Array.from({ length: n }, (_, i) => ((i + range(-0.22, 0.22)) * TAU) / n)
+    const rim = angles.map(() => range(0.76, 1.16))
     const dx = r * range(-0.27, 0.27),
       dz = r * range(-0.25, 0.25)
     let last
     for (const [height, width] of [
       [-38, 1.65],
       [y - 0.83 * r, 1.16],
-      [y - 0.21 * r, 1],
-      [y, 0.84],
+      [y - 0.33 * r, 1],
+      [y - 0.09 * r, 0.87],
+      [y, 0.69],
     ]) {
       const ring = angles.map((a, i) => {
         const radius = width * r * rim[i] * range(0.86, 1.08)
@@ -251,10 +334,10 @@ export function createCitadel() {
       for (let i = 0; i < n; i++) {
         const j = (i + 1) % n
         if (last) {
-          face(last[i], last[j], ring[j], null, basalt)
-          face(ring[j], ring[i], last[i], null, basalt)
+          face(last[i], last[j], ring[j], null, mistRock, 0.71)
+          face(ring[j], ring[i], last[i], null, mistRock, 0.75)
         }
-        if (height === y) face(ring[i], ring[j], [x, y, z], null, basalt, 0.6)
+        if (height === y) face(ring[i], ring[j], [x, y, z], null, mistRock, 0.6)
       }
       last = ring
     }
@@ -365,6 +448,8 @@ export function createCitadel() {
     shaft(x, z, y - 2.7, radius * 1.26, height + 2.7, radius, basalt, 8, a)
     shaft(x, z, top - 0.73, radius, 0.34, radius * 1.13, stone, 8, a)
     shaft(x, z, top - 0.39, radius * 1.13, 0.39, radius * 1.12, stone, 8, a)
+    shaft(x, z, top - 0.52, radius * 1.16, 0.17, radius * 1.15, trim, 8, a)
+    shaft(x, z, top - 5.02, radius * 1.17, 0.23, radius * 1.12, stone, 8, a)
     for (let j = 0; j < 8; j++) {
       const b = (j * PI) / 4 + a
       const p = plane(x, z, b)
@@ -373,6 +458,7 @@ export function createCitadel() {
       const [qx, , qz] = p(0, top, radius)
       if (rand() > 0.23) block(qx, qz, top, radius * 0.6, 0.44, range(0.4, 1.22), basalt, b)
       if (j < 3 || j > 5) {
+        lancet(p, 0, top - 4.74, radius * 0.46, 3.57, radius * 1.067, trim)
         lancet(p, 0, top - 4.6, radius * 0.35, 3.27, radius * 1.08, shadow)
         if (rand() < 0.26) lancet(p, 0, top - 4.35, radius * 0.17, 2.68, radius * 1.09, ember)
       }
@@ -384,8 +470,15 @@ export function createCitadel() {
       for (let j = 0; j < 3; j++) {
         const s = top + 4.41 - j * 0.34,
           w = range(3.6, 6.35)
-        face(p(0, s), p(-2.2, s - 0.67, 0.4), p(-2.2, s - 0.93, 0.4), p(0, s - 0.36), scarlet)
-        face(p(-2.2, s - 0.67, 0.4), p(-w, s - 0.4), p(-2.2, s - 0.93, 0.4), null, scarlet)
+        const edge = (u, h) => [
+          ...p(-u * w, s - 0.44 * sin(u * 2.6) - h * (1 - u ** 4), 0.21 * sin(u * 7)),
+          u,
+        ]
+        for (let k = 0; k < 10; k++) {
+          const u = k / 10,
+            v = (k + 1) / 10
+          face(edge(u, 0), edge(v, 0), edge(v, 0.36), edge(u, 0.36), scarlet)
+        }
       }
     }
   }
@@ -429,64 +522,81 @@ export function createCitadel() {
     const y = range(-7, 10) - max(0, cos(a)) ** 7 * 13
     crag(x, z, y, range(4.6, 10.6))
     if (y < 0) continue
-    for (let j = 0; j < 21; j++) {
-      const tx = x + range(-2, 2),
-        tz = z + range(-2, 2)
-      const h = range(1, 3.9),
-        w = h * 0.19,
+    for (let j = 0; j < 14; j++) {
+      const tx = x + range(-3, 3),
+        tz = z + range(-3, 3)
+      const h = range(1.6, 5.7),
+        w = h * 0.159,
         t = y + h
       const p = plane(tx, tz, -a)
-      const tip = p(-0.19, t)
-      face(p(-w, y - 1), p(w, y - 1), tip, null, roof)
-      face(p(-w, t - h * 0.64), p(w * 0.72, t - h * 0.64), tip, null, roof)
+      const lean = range(-0.34, -0.06)
+      face(p(-w * 0.12, y - 1), p(w * 0.12, y - 1), p(lean, t), null, roof)
+      for (let k = 0; k < 6; k++) {
+        const f = k / 6,
+          r = w * (1 - f * 0.76)
+        const dy = y + h * (f * 0.91 + 0.04)
+        face(
+          p(f * lean - r, dy),
+          p(f * lean + r * range(0.74, 1.08), dy + 0.02 * h),
+          p(lean * (f + 0.19), min(t, dy + h * range(0.24, 0.48))),
+          null,
+          roof,
+        )
+      }
     }
   }
   finish('Valley')
 
-  // Closed loops of interpolated noise keep the mountain chains seamless.
+  // A continuous height field, indexed so adjacent slopes share colours.
+  // Use finer octaves towards the crest and more haze at the valley floor.
   function noise(count) {
-    const values = Array.from({ length: count }, () => rand())
+    const samples = Float32Array.from({ length: count }, () => rand() - 0.5)
     return (t) => {
-      const u = t * count,
-        i = Math.floor(u)
-      return values[i % count] * (1 - u + i) + values[(i + 1) % count] * (u - i)
+      const u = (1 + t) * count
+      const i = Math.floor(u)
+      const x = u - i
+      const f = x * (0.68 + 0.32 * x * (3 - 2 * x))
+      return samples[i % count] * (1 - f) + samples[(i + 1) % count] * f
     }
   }
   function rangeMesh(radius, height, samples) {
-    const ridge = noise(31),
-      spur = noise(89),
-      edge = noise(227),
-      slope = noise(64)
-    const grid = []
-    for (let j = 0; j < samples; j++) {
+    const ridge = noise(19),
+      spur = noise(57),
+      edge = noise(164),
+      rock = noise(405),
+      grit = noise(917)
+    const scar = noise(113),
+      folds = noise(48)
+    const row = [0, 0.44, 0.68, 0.82, 0.93, 1]
+    const base = positions.length / 3
+    for (let j = 0; j <= samples; j++) {
       const t = j / samples,
         a = t * TAU
-      const basin = 1 - 0.82 * max(0, cos(a - 0.055)) ** 10
-      const peak =
-        height * basin * (0.14 + 0.62 * ridge(t) + 0.23 * spur(t) + 0.09 * edge(t) + range(-0.02, 0.04))
-      const d = radius * (0.99 + 0.075 * spur(t) + 0.04 * ridge(t))
-      const row = []
-      for (const u of [0, 0.38, 0.56, 0.7, 0.81, 0.89, 0.96, 1]) {
-        const b = a + (1 - u) * (0.32 * (ridge(t) - 0.5) + range(-0.062, 0.062))
-        const distance = d * (1 - (1 - u) * (0.22 + 0.24 * slope(t)) + range(-0.034, 0.034))
-        const y = peak * u - (1 - u) * 38 + range(-2.1, 2.1)
-        row.push([sin(b) * distance, y, -cos(b) * distance])
-      }
-      grid.push(row)
-    }
-    for (let j = 0; j < samples; j++) {
-      const a = grid[j],
-        b = grid[(j + 1) % samples]
-      for (let k = 1; k < a.length; k++) {
-        const m = a[k][1] > range(72, 110) ? snow : mistRock
-        face(a[k - 1], b[k - 1], b[k], null, m)
-        face(a[k], a[k - 1], b[k], null, m)
+      const basin = 1 - 0.86 * max(0, cos(a - 0.095)) ** 9
+      const upper = 0.6 + ridge(t) * 0.47 + spur(t) * 0.28
+      const peak = height * basin * (upper + 0.17 * edge(t) + 0.078 * rock(t) + 0.049 * grit(t))
+      const d = radius * (0.98 + 0.057 * spur(t) + 0.092 * ridge(t))
+      for (let k = 0; k < row.length; k++) {
+        const f = row[k]
+        const h = t + (1 - f) * (0.029 * folds(t) - 0.009)
+        const ravine = folds(h) + scar(h) * 0.56 + rock(h) * 0.22
+        const r = d * (1 - (1 - f) * (0.305 + 0.17 * ravine))
+        const y = peak * f - 30 * (1 - f) + ravine * f * (1 - f) * height * 0.26
+        const shoulder = (scar(h - 0.0015) - scar(h + 0.0015)) * 1.3
+        const light = max(0, 0.23 + ravine * 0.53 + shoulder + 0.3 * edge(h)) * f
+        const ice = y + height * (edge(h) * 0.16 + 0.08 * grit(h)) > 68
+        vertex([sin(a) * r, y, -cos(a) * r], ice ? snow : mistRock, light, 0.92 + f * 0.21)
+        surfaces[surfaces.length - 1] = -1 - t
+        if (k === 0 || j === samples) continue
+        const l = base + j * row.length + k
+        const q = l + row.length
+        indices.push(l - 1, q - 1, q, l - 1, q, l)
       }
     }
   }
-  rangeMesh(132, 34, 432)
-  rangeMesh(213, 81, 540)
-  rangeMesh(332, 143, 660)
+  rangeMesh(130, 27, 1056)
+  rangeMesh(213, 69, 1344)
+  rangeMesh(332, 136, 1728)
   finish('Distant peaks')
 
   return group

@@ -7,6 +7,7 @@ import { createArena } from './arena.js'
 import { createFX } from './fx.js'
 import { clamp } from './motion.js'
 import { CameraRig } from './camera.js'
+import { createLighting } from './lighting.js'
 
 function shadow(size) {
   const c = document.createElement('canvas')
@@ -31,7 +32,9 @@ export class World {
     const renderer = (this.renderer = new T.WebGLRenderer({
       canvas,
       alpha: false,
-      antialias: false,
+      antialias:
+        settings.quality === 'high' ||
+        (settings.quality === 'auto' && !matchMedia('(pointer: coarse)').matches),
       powerPreference: 'default',
     }))
     renderer.toneMapping = T.ACESFilmicToneMapping
@@ -41,23 +44,15 @@ export class World {
     this.camera = new T.PerspectiveCamera(55, 1, 0.08, 550)
     this.rig = new CameraRig()
     this.sky = createSky()
-    const sun = new T.DirectionalLight(0xffd597, 3.25)
-    this.sun = sun
-    this.daylight = sun.color.clone()
-    this.twilight = new T.Color(0xff703c)
-    sun.position.set(0.16, 0.27, -1)
-    const fill = new T.DirectionalLight(0xc4daff, 1.15)
-    fill.position.set(-0.77, 0.56, 0.74)
-    const bounce = new T.DirectionalLight(0xffbf81, 0.92)
-    bounce.position.set(0.91, 0.2, 0.2)
-    scene.add(sun, fill, bounce, new T.HemisphereLight(0xd5e3ff, 0x675045, 1.35), this.sky, createCitadel())
+    this.lighting = createLighting(scene, renderer)
+    scene.add(this.sky, createCitadel(this.sky.material.uniforms))
     this.arena = createArena(scene)
     this.knight = createKnight()
     this.warden = createWarden()
     this.ps = shadow(2.24)
     this.bs = shadow(4.16)
     scene.add(this.knight.root, this.warden.root, this.ps, this.bs)
-    this.fx = createFX(scene, this.knight, this.warden)
+    this.fx = createFX(scene, this.knight, this.warden, this.sky.material.uniforms.clouds)
     this.projection = new T.Vector3()
     this.configure()
     this.reset()
@@ -72,6 +67,7 @@ export class World {
     this.seen = 0
     this.cost = 0
     this.scale = 1
+    this.lighting.quality(this.settings.quality === 'low')
     this.arena.quality(this.settings.quality === 'low')
     this.resize()
   }
@@ -92,13 +88,14 @@ export class World {
     if (++this.seen < 60) return
     const avg = this.cost / this.seen,
       old = this.scale
-    if (avg > (1000 / this.settings.fps) * 1.35) this.scale = Math.max(0.57, old - 0.14)
-    else if (avg < (1000 / this.settings.fps) * 1.07) this.scale = Math.min(1, old + 0.035)
+    if (avg > (1000 / this.settings.fps) * 1.17) this.scale = Math.max(0.57, old - 0.105)
+    else if (avg < (1000 / this.settings.fps) * 1.04) this.scale = Math.min(1, old + 0.035)
     if (this.scale !== old) this.resize()
     this.cost = this.seen = 0
   }
   effect(name, battle) {
     this.fx.burst(name, battle)
+    this.lighting.flash(name, battle)
     const hit = { hurt: 0.135, parry: 0.093, ground: 0.086, impact: 0.059, nova: 0.11, stagger: 0.056 }[name]
     if (hit && this.settings.shake) this.rig.shake = hit * 0.48
   }
@@ -115,7 +112,8 @@ export class World {
     this.sky.position.copy(cam.position)
     this.eclipse = T.MathUtils.damp(this.eclipse, b.enraged && b.hp > 0 ? 1 : 0, 1.8, dt)
     this.sky.material.uniforms.eclipse.value = this.eclipse
-    this.sun.color.lerpColors(this.daylight, this.twilight, this.eclipse)
+    this.sky.material.uniforms.time.value = time
+    this.lighting.update(dt, this.eclipse)
     this.arena.update(time, dt, cam.position)
     this.knight.root.position.set(p.x, 0, p.z)
     this.warden.root.position.set(b.x, 0, b.z)

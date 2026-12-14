@@ -47,6 +47,8 @@ export class Battle {
       flasks: 3,
       combo: 0,
       guard: 0,
+      blockAt: -10,
+      parryAt: -10,
       gait: 0,
       forward: 0,
       strafe: 0,
@@ -263,6 +265,7 @@ export class Battle {
     if (p.action === 'guard' && !nova) {
       if (p.guard <= 0.235) {
         this.parries++
+        p.parryAt = this.time
         this.emit('parry')
         this.strike(45, 58)
         if (b.action !== 'stagger' && !this.end) {
@@ -274,6 +277,7 @@ export class Battle {
       }
       if (p.stamina >= 23) {
         this.spend(23)
+        p.blockAt = this.time
         this.emit('block')
         this.repel(0.52)
         return
