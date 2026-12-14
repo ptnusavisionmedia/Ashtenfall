@@ -1,4 +1,7 @@
 // Simulation lives outside the renderer so timing is consistent at 30 and 60 fps.
+import { SPRINT, aim, angle, bound, clamp, ease, move, steer, syncStride } from './motion.js'
+export { aim, clamp } from './motion.js'
+
 export const BOSS_HP = 1450
 export const ARENA = 18.45
 const heroTime = { attack: 0.55, heavy: 0.98, heal: 1.08, dodge: 0.61, hurt: 0.43, death: 1.65 }
@@ -9,13 +12,7 @@ const attacks = {
   thrust: { duration: 1.62, reach: 6, arc: 0.43, damage: 27, step: 1.5 },
   nova: { duration: 2.5, reach: 0, arc: Math.PI, damage: 32, step: 0 },
 }
-export const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
-const angle = (a) => Math.atan2(Math.sin(a), Math.cos(a))
-export const aim = (a, b) => Math.atan2(a.x - b.x, a.z - b.z)
 const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
-const face = (a, b, amount = 1) => {
-  a.yaw += angle(aim(a, b) - a.yaw) * amount
-}
 const advance = (a, d) => {
   a.x -= Math.sin(a.yaw) * d
   a.z -= Math.cos(a.yaw) * d
@@ -29,6 +26,8 @@ const actor = (z, yaw, hp) => ({
   action: 'idle',
   progress: 0,
   speed: 0,
+  vx: 0,
+  vz: 0,
   duration: 1,
   flash: 0,
   hit: false,
@@ -39,45 +38,54 @@ function act(a, action, duration = 1) {
   a.hit = false
   a.duration = duration
 }
-function bound(a, limit) {
-  const r = Math.hypot(a.x, a.z)
-  if (r > limit) {
-    a.x *= limit / r
-    a.z *= limit / r
-  }
-}
-
 export class Battle {
   constructor(emit = () => {}) {
     this.emit = emit
-    this.p = { ...actor(13, 0, 100), stamina: 100, flasks: 3, combo: 0, guard: 0 }
+    this.p = {
+      ...actor(13, 0, 100),
+      stamina: 100,
+      flasks: 3,
+      combo: 0,
+      guard: 0,
+      gait: 0,
+      forward: 0,
+      strafe: 0,
+      turn: 0,
+      rollForward: 1,
+      rollRight: 0,
+      rollYaw: 0,
+      exhausted: false,
+      pushX: 0,
+      pushZ: 0,
+    }
     this.b = { ...actor(-7, Math.PI, BOSS_HP), enraged: false, poise: 0 }
     this.awake = false
     this.time = 0
     this.elapsed = 0
     this.end = ''
     this.lock = true
-    this.freeze = this.regenDelay = this.stepTime = this.rest = this.comboTimer = 0
+    this.freeze = this.regenDelay = this.rest = this.comboTimer = 0
     this.pending = null
     this.wave = null
     this.round = 0
     this.parries = 0
     this.totalHits = 0
   }
-  request(action) {
+  request(action, direction) {
     if (this.end) return
     if (action === 'lock') {
       this.lock = !this.lock
       this.emit('message', this.lock ? 'Target terkunci' : 'Kamera bebas')
     } else if (action in costs) {
-      this.pending = { action, until: this.time + 0.32 }
+      if (this.pending?.action === 'dodge' && action !== 'dodge') return
+      this.pending = { action, direction, until: this.time + (action === 'dodge' ? 0.29 : 0.24) }
     }
   }
   spend(amount) {
     this.p.stamina = Math.max(0, this.p.stamina - amount)
     this.regenDelay = 0.68
   }
-  activate(action, moving, yaw) {
+  activate(action, direction) {
     const { p, b } = this
     if (costs[action] > p.stamina) {
       this.emit('message', 'Stamina habis')
@@ -87,8 +95,14 @@ export class Battle {
       this.emit('message', p.flasks ? 'Nyawa penuh' : 'Ramuan habis')
       return
     }
-    if (action === 'dodge') p.yaw = moving ? yaw : aim(p, b) + Math.PI
-    else if (this.lock || dist(p, b) < 4.5) face(p, b)
+    if (action === 'dodge') {
+      p.rollYaw = direction ?? (this.lock ? aim(p, b) : p.yaw) + Math.PI
+      p.rollForward = Math.cos(p.rollYaw - p.yaw)
+      p.rollRight = -Math.sin(p.rollYaw - p.yaw)
+      p.vx = p.vz = 0
+    } else {
+      p.attackYaw = this.lock ? aim(p, b) : (direction ?? p.yaw)
+    }
     if (action === 'attack') {
       p.combo = this.comboTimer > 0 ? (p.combo + 1) % 3 : 0
       this.comboTimer = 0.98
@@ -99,44 +113,60 @@ export class Battle {
   }
   hero(dt, input) {
     const { p, b } = this
-    const moving = Math.hypot(input.x, input.z) > 0.05
-    const yaw = Math.atan2(-input.x, -input.z)
+    const magnitude = Math.hypot(input.x, input.z)
+    const moving = magnitude > 0.035
+    const yaw = moving ? Math.atan2(-input.x, -input.z) : p.yaw
+    const target = aim(p, b)
+    const distance = dist(p, b)
     this.comboTimer -= dt
     this.regenDelay -= dt
     p.guard = input.guard ? p.guard + dt : 0
     if (!free(p.action) && p.progress >= 1) act(p, 'idle')
     if (this.pending?.until < this.time) this.pending = null
+
+    // Let the player buffer a follow-up without losing control to an old click.
     const queued = this.pending?.action
-    const cancel = queued === 'dodge' && p.progress > 0.61 && (p.action === 'attack' || p.action === 'heavy')
-    if (queued && (free(p.action) || cancel)) {
+    const light = p.action === 'attack'
+    const striking = light || p.action === 'heavy'
+    if (striking && input.guard && !queued && p.progress > (light ? 0.69 : 0.78)) act(p, 'idle')
+    const evade =
+      queued === 'dodge' &&
+      ((striking && p.progress >= (light ? 0.55 : 0.67)) ||
+        (p.action === 'heal' && p.progress > 0.71) ||
+        (p.action === 'hurt' && p.progress > 0.73))
+    const chain = queued === 'attack' && light && p.combo < 2 && p.progress >= 0.83
+    if (queued && (free(p.action) || evade || chain)) {
+      const yawAtPress = this.pending.direction ?? (moving ? yaw : undefined)
       this.pending = null
-      this.activate(queued, moving, yaw)
+      this.activate(queued, yawAtPress)
     }
+
     const prev = p.progress
     p.progress = clamp(prev + dt / p.duration, 0, 1)
     const t = p.progress
+    let speed = 0
     if (free(p.action)) {
+      if (!input.sprint || p.stamina >= 32) p.exhausted = false
+      if (p.stamina <= 1) p.exhausted = true
       const guarding = input.guard && p.stamina > 0
-      const running = moving && input.sprint && !guarding && p.stamina > (p.action === 'run' ? 1 : 12)
+      const running = moving && input.sprint && !guarding && !p.exhausted
       p.action = guarding ? 'guard' : moving ? (running ? 'run' : 'walk') : 'idle'
-      p.speed = moving ? (running ? 1 : 0.69) : 0
-      if (this.lock || guarding) face(p, b, 1 - Math.exp(-dt * 18))
-      else if (moving) p.yaw += angle(yaw - p.yaw) * (1 - Math.exp(-dt * 16))
-      if (moving) {
-        const speed = guarding ? 2.35 : running ? 7.6 : 4.85
-        p.x += input.x * dt * speed
-        p.z += input.z * dt * speed
-        this.stepTime -= dt
-        if (this.stepTime < 0) {
-          this.stepTime = running ? 0.31 : 0.43
-          this.emit('step')
-        }
-        if (running && this.awake) this.spend(dt * 9)
-      }
+      if (guarding || (this.lock && !running)) steer(p, target, dt)
+      else if (moving) steer(p, yaw, dt, 23, 17)
+      speed = guarding ? 2.35 : running ? SPRINT : 4.85
+      if (running && this.awake) this.spend(dt * 9)
       if (this.regenDelay <= 0) p.stamina = Math.min(100, p.stamina + dt * (guarding ? 12 : 29))
     } else if (p.action === 'dodge') {
-      advance(p, 4.45 * (Math.sin(Math.PI * 0.5 * t) - Math.sin(Math.PI * 0.5 * prev)))
+      // The direction is sampled once. Camera follow cannot bend the roll.
+      const arc = (u) => 0.17 * u + 0.83 * ease(u, 0, 0.91)
+      const travel = 4.45 * (arc(t) - arc(prev))
+      p.x -= Math.sin(p.rollYaw) * travel
+      p.z -= Math.cos(p.rollYaw) * travel
+      if (t > 0.84 && this.lock) steer(p, target, dt, 14, 8)
+      speed = 3.7 * ease(t, 0.83, 1)
     } else if (p.action === 'heal') {
+      if (this.lock) steer(p, target, dt, 14)
+      speed = 1.65
       if (!p.hit && t >= 0.53) {
         p.hit = true
         p.flasks--
@@ -146,16 +176,65 @@ export class Battle {
     } else if (p.action === 'attack' || p.action === 'heavy') {
       const heavy = p.action === 'heavy'
       const contact = heavy ? 0.57 : 0.44
-      if (!p.hit && t < contact - 0.13 && this.lock) face(p, b, 0.26)
+      if (t < contact - 0.06) steer(p, this.lock ? target : p.attackYaw, dt, 28, 19)
       if (t >= contact - 0.18 && prev < contact - 0.18) this.emit(heavy ? 'heavy' : 'swing')
-      if (t < contact + 0.05 && dist(p, b) > 1.75) advance(p, (heavy ? 2.3 : 2.8) * dt)
+      const lunge =
+        (heavy ? 1.35 : 0.76) * (ease(t, 0.09, contact + 0.055) - ease(prev, 0.09, contact + 0.055))
+      const approach = Math.cos(target - p.yaw)
+      advance(p, approach > 0.5 ? Math.min(lunge, Math.max(0, distance - 1.83)) : lunge)
+      speed = 4.3 * ease(t, contact + 0.12, 1)
       if (!p.hit && t >= contact) {
         p.hit = true
-        if (dist(p, b) < (heavy ? 3.95 : 3.5) && Math.abs(angle(aim(p, b) - p.yaw)) < 1.52) {
+        if (dist(p, b) < (heavy ? 3.95 : 3.5) && Math.abs(angle(aim(p, b) - p.yaw)) < 1.52)
           this.strike(heavy ? 157 : [78, 84, 108][p.combo], heavy ? 44 : 17)
-        }
       }
-    } else if (p.action === 'hurt' && t < 0.34) advance(p, -5 * dt)
+    } else if (p.action === 'hurt') {
+      if (this.lock) steer(p, target, dt, 15)
+      speed = 3.5 * ease(t, 0.65, 1)
+    }
+
+    const scale = moving ? speed / Math.max(1, magnitude) : 0
+    let vx = input.x * scale,
+      vz = input.z * scale
+    if (this.lock && distance < 4.5) {
+      // Keep the lock-on orbit controllable even when standing against the boss.
+      const c = Math.cos(target),
+        s = Math.sin(target)
+      const side = vx * c - vz * s
+      const excess = side - clamp(side, -distance * 1.68, distance * 1.68)
+      vx -= c * excess
+      vz += s * excess
+    }
+    const startX = p.x,
+      startZ = p.z
+    const braking = !moving || speed === 0 || vx * p.vx + vz * p.vz < 0
+    move(p, vx, vz, dt, braking ? 29 : p.action === 'run' ? 14 : 20)
+    if (this.lock && free(p.action) && distance > 0) {
+      // Transport momentum along the orbit. Integrating a tangent in world
+      // space would slowly spiral away from a target even with pure side input.
+      const dx = p.x - startX,
+        dz = p.z - startZ
+      const s = Math.sin(target),
+        c = Math.cos(target)
+      const radius = distance + s * dx + c * dz
+      const arc = (c * dx - s * dz) / distance
+      const oldVX = p.vx
+      p.x = b.x + radius * Math.sin(target + arc)
+      p.z = b.z + radius * Math.cos(target + arc)
+      p.vx = Math.cos(arc) * oldVX + Math.sin(arc) * p.vz
+      p.vz = Math.cos(arc) * p.vz - Math.sin(arc) * oldVX
+    }
+    const recoil = 1 - Math.exp(-dt * 15)
+    p.x += p.pushX * recoil
+    p.z += p.pushZ * recoil
+    p.pushX *= 1 - recoil
+    p.pushZ *= 1 - recoil
+  }
+  repel(distance) {
+    const { p, b } = this
+    const away = aim(p, b)
+    p.pushX = distance * Math.sin(away)
+    p.pushZ = distance * Math.cos(away)
   }
   strike(amount, poise) {
     const { b } = this
@@ -196,7 +275,7 @@ export class Battle {
       if (p.stamina >= 23) {
         this.spend(23)
         this.emit('block')
-        advance(p, -0.63)
+        this.repel(0.52)
         return
       }
       this.emit('break')
@@ -205,7 +284,7 @@ export class Battle {
     p.flash = 1
     this.freeze = 0.07
     this.pending = null
-    face(p, b)
+    this.repel(0.69)
     this.emit('hurt')
     if (!p.hp) {
       this.finish('defeat')
@@ -239,8 +318,9 @@ export class Battle {
     if (!free(b.action)) {
       const swing = attacks[b.action]
       if (swing) {
-        if (t < 0.39) face(b, p, 1 - Math.exp(-dt * 6))
-        if (t > 0.31 && t < 0.58 && distance > 2.15) advance(b, (dt * swing.step) / (0.27 * b.duration))
+        if (t < 0.39) steer(b, aim(b, p), dt, 6)
+        const travel = swing.step * (ease(t, 0.27, 0.59) - ease(old, 0.27, 0.59))
+        if (travel > 0 && distance > 2.15) advance(b, Math.min(travel, distance - 2.15))
         if (t >= 0.45 && old < 0.45 && swing.step) this.emit('enemySwing')
         if (!b.hit && t >= (b.action === 'nova' ? 0.66 : 0.58)) {
           b.hit = true
@@ -253,7 +333,7 @@ export class Battle {
               this.receive(swing.damage)
           }
         }
-      }
+      } else if (b.action === 'awaken') steer(b, aim(b, p), dt, 5)
       if (b.progress >= 1 && !this.end) {
         this.rest = b.action === 'awaken' ? 0.06 : b.enraged ? 0.19 : 0.46
         act(b, 'idle')
@@ -268,7 +348,7 @@ export class Battle {
       return
     }
     this.rest -= dt
-    face(b, p, 1 - Math.exp(-dt * 5))
+    steer(b, aim(b, p), dt, 5)
     const far = distance > 4.2
     if (this.rest <= 0 && (distance <= 5.75 || (b.enraged && this.round % 5 === 3))) {
       const plan = b.enraged
@@ -280,8 +360,6 @@ export class Battle {
       this.emit('tell', choice)
     } else if (distance > 3.1) {
       b.action = 'walk'
-      b.speed = b.enraged ? 1 : 0.78
-      advance(b, (b.enraged ? 3.95 : 3.15) * dt)
     } else b.action = 'idle'
   }
   finish(end) {
@@ -305,18 +383,29 @@ export class Battle {
       for (const a of [p, b]) a.progress = Math.min(1, a.progress + dt / a.duration)
       return
     }
+    const oldX = p.x,
+      oldZ = p.z,
+      oldYaw = p.yaw
     this.hero(dt, input)
     if (!this.end) this.enemy(dt)
-    bound(b, ARENA - 1.35)
+    const chase = b.action === 'walk' ? (b.enraged ? 3.95 : 3.15) : 0
+    move(b, -Math.sin(b.yaw) * chase, -Math.cos(b.yaw) * chase, dt, chase ? 9 : 16)
+    b.speed = Math.hypot(b.vx, b.vz) / 3.95
+    bound(b, ARENA - 1.7)
     const gap = dist(p, b)
-    if (gap < 1.42) {
-      const dir = aim(p, b)
-      const push = 1.42 - gap
-      p.x += Math.sin(dir) * push * 0.85
-      p.z += Math.cos(dir) * push * 0.85
-      b.x -= Math.sin(dir) * push * 0.15
-      b.z -= Math.cos(dir) * push * 0.15
+    if (gap < 1.68) {
+      // Preserve sideways velocity without shoving Vael across the arena.
+      const dir = aim(p, b),
+        x = Math.sin(dir),
+        z = Math.cos(dir)
+      p.x = b.x + 1.68 * x
+      p.z = b.z + 1.68 * z
+      const into = Math.min(0, p.vx * x + p.vz * z)
+      p.vx -= into * x
+      p.vz -= into * z
     }
     bound(p, ARENA)
+    const stride = free(p.action) || p.action === 'heal' || (p.progress > 0.76 && p.action !== 'dodge')
+    syncStride(p, stride ? p.x - oldX : 0, stride ? p.z - oldZ : 0, oldYaw, dt, this.emit)
   }
 }

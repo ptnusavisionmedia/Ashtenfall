@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { damp, gaitRate, SPRINT } from './motion.js'
 
 const { PI, sin, cos, sqrt, abs, max, min } = Math
 const TAU = 2 * PI
@@ -1012,25 +1013,38 @@ function attachCape(parent) {
   cape.name = 'Crimson mantle'
   cape.castShadow = cape.receiveShadow = true
   parent.add(cape)
-  return function flutter(time, pace, tuck, death, swing) {
+  let drift = 0,
+    wake = 0,
+    tail = 0
+  return function flutter(time, dt, forward, side, yaw, tuck, death, ground, height) {
     const pos = cloth.attributes.position
     const wind = 0.6 + 0.119 * sin(time * 1.72) + 0.073 * sin(time * 3.56)
+    // The middle panel responds to acceleration before the heavier hem.
+    drift = damp(drift, -side * 0.93 - yaw * 0.56, 11, dt || 1)
+    tail = damp(tail, drift, 6.8, dt || 1)
+    wake = damp(wake, max(0, forward) + 0.34 * abs(side), 7.3, dt || 1)
+    const loose = 1 - tuck * 0.87
     for (let i = 0; i <= h; i++) {
       const v = i / h,
         flow = v * v,
         gust = sin(time * 4.8 - 7 * v)
-      const center = -0.027 - flow * wind * (1 - pace * 0.56) - 0.184 * v - swing * flow * 0.35
-      const span = 0.27 + 0.35 * v
-      const lift = 0.617 - v * (1.51 - 0.76 * tuck - death * 0.32) + flow * (0.45 * pace + gust * 0.08)
-      const depth = 0.13 + 0.33 * v + sin(v * PI) * 0.091 + v * pace * 0.91
+      const sway = mix(drift, tail, v)
+      const center = -0.027 + loose * (flow * (sway - wind * (1 - wake * 0.62)) - 0.184 * v)
+      const span = 0.27 + (0.35 - 0.38 * tuck) * v
+      const lift =
+        0.617 -
+        v * (1.51 - 0.78 * tuck - death * 0.32) +
+        flow * loose * (0.47 * wake + 0.25 * abs(sway) + gust * 0.08)
+      const depth = 0.13 + loose * (0.33 * v + sin(v * PI) * 0.091 + v * wake * 0.91)
       for (let j = 0; j <= w; j++) {
         const u = j / w
         const crease = sin(TAU * 5.5 * u + gust * v * 0.83)
         const wave = sin(13 * u + time * 3.7 - 9 * v)
-        const x = center + (2 * u - 1) * span + 0.055 * flow * wave
-        const y = lift + flow * (0.32 * (1 - u) ** 2 + 0.07 * wave + 0.04 * crease)
-        const z = depth + 0.093 * sin(PI * u) + (0.028 + 0.04 * v) * crease + 0.092 * v * wave
-        pos.setXYZ(i * (w + 1) + j, x, y, z)
+        const x = center + (2 * u - 1) * span + 0.055 * flow * wave * loose
+        const y = lift + flow * loose * (0.32 * (1 - u) ** 2 + 0.07 * wave + 0.04 * crease)
+        const z = depth + 0.093 * sin(PI * u) + (0.028 + 0.04 * v) * crease + 0.092 * v * wave * loose
+        const raise = max(0, 0.026 - height - ground.x * x - ground.y * y - ground.z * z)
+        pos.setXYZ(i * (w + 1) + j, x + ground.x * raise, y + ground.y * raise, z + ground.z * raise)
       }
     }
     pos.needsUpdate = true
@@ -1067,7 +1081,7 @@ function limb(parent, materials, s, leg) {
     lower.quaternion.setFromUnitVectors(down, temp.subVectors(end.position, lower.position).normalize())
     if (cap) cap.quaternion.identity().slerp(upper.quaternion, 0.47)
   }
-  return { place, end }
+  return { place, end, origin, pole }
 }
 
 export function createKnight() {
@@ -1084,14 +1098,20 @@ export function createKnight() {
     cloth: mat({ roughness: 0.95, map: grain }),
     amber: mat({ emissive: 0xf3851c, emissiveIntensity: 2.2 }),
   }
-  waist().mount(hips, materials, 'Fauld')
+  const belt = waist().mount(hips, materials, 'Fauld')
   const torso = cuirass().mount(hips, materials, 'Breastplate')
   const head = sallet().mount(torso, materials, 'Sallet')
   head.position.set(0, 0.68, -0.016)
   const flutter = attachCape(torso)
   const right = limb(torso, materials, 1, false),
     left = limb(torso, materials, -1, false)
-  const legs = [-1, 1].map((s) => ({ ...limb(hips, materials, s, true), s }))
+  const legs = [-1, 1].map((s) => ({
+    ...limb(hips, materials, s, true),
+    s,
+    anchor: vec(),
+    planted: false,
+    phase: 0,
+  }))
   const sword = greatsword().mount(right.end, materials, 'Dawnblade')
   const tip = new THREE.Object3D(),
     base = new THREE.Object3D()
@@ -1119,8 +1139,41 @@ export function createKnight() {
       10,
     )
     .mount(left.end, materials, 'Flask')
-  let phase = 0,
+  // Pose history is only used across an interruption, never to delay a hit frame.
+  const joints = [],
+    armor = []
+  hips.traverse((node) => {
+    if (node.isGroup) joints.push({ node, from: vec(), rot: new THREE.Quaternion() })
+    if (node.isMesh && node.geometry.type !== 'PlaneGeometry') armor.push(node)
+  })
+  // During a somersault the bearing surface changes from boots to shoulder,
+  // back and boots again. Find the low point on the actual tilted plates.
+  function clearFloor(tuck) {
+    hips.updateMatrixWorld(true)
+    let low = Infinity
+    for (const mesh of armor) {
+      if (!mesh.parent.visible) continue
+      const m = mesh.matrixWorld.elements,
+        xyz = mesh.geometry.attributes.position.array
+      for (let i = 0; i < xyz.length; i += 3) {
+        low = min(low, xyz[i] * m[1] + xyz[i + 1] * m[5] + xyz[i + 2] * m[9] + m[13])
+      }
+    }
+    const gap = low - root.matrixWorld.elements[13]
+    hips.position.y += max(0.004 - gap, min(0, (0.04 - gap) * 0.82) * tuck)
+  }
+  let lastMode = '',
+    lastCombo = 0,
+    lastTime = 0,
+    blendAge = 1,
+    blendDuration = 0.09,
+    recoveringRoll = false
+  let gait = 0,
     pace = 0,
+    speed = 0,
+    forward = 0,
+    side = 0,
+    steering = 0,
     guard = 0
   const target = vec(),
     other = vec(),
@@ -1129,87 +1182,206 @@ export function createKnight() {
   const xAxis = vec(),
     zAxis = vec(),
     orientation = new THREE.Matrix4()
-  const inverse = new THREE.Quaternion()
+  const inverse = new THREE.Quaternion(),
+    invRoll = new THREE.Quaternion()
+  const floor = vec(),
+    rollAxis = vec(),
+    localUp = vec()
   function update(time, dt, state = {}) {
-    const { action = 'idle', progress = 0, combo = 0, speed = 0 } = state
+    const { action = 'idle', progress = 0, combo = 0 } = state
+    const reset = (dt === 0 && time === 0) || time < lastTime
+    const moving = action === 'walk' || action === 'run' || action === 'idle' || action === 'guard'
+    const mode = moving ? 'locomotion' : action
+    if (reset) {
+      blendAge = 1
+      recoveringRoll = false
+      forward = side = steering = guard = speed = pace = gait = 0
+      for (const leg of legs) leg.planted = false
+    } else if (lastMode && (mode !== lastMode || (action === 'attack' && combo !== lastCombo))) {
+      recoveringRoll = lastMode === 'dodge'
+      for (const q of joints) {
+        q.from.copy(q.node.position)
+        q.rot.copy(q.node.quaternion)
+      }
+      blendDuration = mode === 'dodge' || mode === 'hurt' ? 0.067 : 0.094
+      blendAge = 0
+    }
+    lastTime = time
+    lastMode = mode
+    lastCombo = combo
+    blendAge += dt
     materials.plate.emissive.setRGB(0.19, 0.026, 0.009).multiplyScalar(state.flash || 0)
     const p = clamp(progress, 0, 1)
-    const attacking = action === 'attack' || action === 'heavy'
-    const heavy = action === 'heavy'
+    const heavy = action === 'heavy',
+      attacking = action === 'attack' || heavy
+    const impact = heavy ? 0.57 : 0.44
+    const swing = smooth(p, impact - 0.172, impact + 0.172)
+    const strike = attacking ? smooth(p, 0, impact - 0.16) * (1 - smooth(p, impact + 0.174, 1)) : 0
+    const reverse = combo === 1 && !heavy ? -1 : 1
+    const overhead = heavy || combo === 2
+    const turn = (overhead ? 0.35 : 0.84) * (2 * swing - 1) * reverse * strike
     const hurt = action === 'hurt' ? sin(PI * sqrt(p)) : 0
     const death = action === 'death' ? smooth(p, 0, 0.9) : 0
     const heal = action === 'heal' ? smooth(p, 0, 0.43) * (1 - smooth(p, 0.69, 1)) : 0
-    const roll = action === 'dodge' ? smooth(p, 0.08, 0.92) : 0
-    const tuck = action === 'dodge' ? smooth(p, 0, 0.25) * (1 - smooth(p, 0.72, 1)) : 0
-    const stride = action === 'walk' || action === 'run' || action === 'guard' ? clamp(speed, 0, 1) : 0
-    pace = THREE.MathUtils.damp(pace, stride, 15, dt)
-    guard = THREE.MathUtils.damp(guard, action === 'guard' ? 1 : 0, 21, dt)
-    phase += dt * (6.2 + pace * 6.8)
-    const step = sin(phase) * pace
+    const roll = action === 'dodge' ? smooth(p, 0.085, 0.875) : 0
+    const tuck = action === 'dodge' ? smooth(p, 0, 0.206) * (1 - smooth(p, 0.785, 1)) : 0
     const breath = sin(time * 2.3)
-    const impact = heavy ? 0.57 : 0.44
-    const strike = attacking ? smooth(p, 0, impact - 0.16) * (1 - smooth(p, impact + 0.174, 1)) : 0
-    const swing = smooth(p, impact - 0.172, impact + 0.172)
-    const reverse = combo === 1 ? -1 : 1
-    const overhead = heavy || combo === 2
-    const turn = (overhead ? 0.31 : 0.81) * (2 * swing - 1) * reverse * strike
+    const F = state.forward ?? (state.speed || 0) * SPRINT,
+      R = state.strafe || 0
+    const actual = min(SPRINT, Math.hypot(F, R))
+    const stepTime = reset ? 1 : dt
+    const recovery = attacking || action === 'hurt' ? smooth(p, 0.76, 0.93) : 0
+    const travel = moving || action === 'heal' ? actual : actual * recovery
+    guard = damp(guard, action === 'guard' ? 1 : 0, 21, stepTime)
+    speed = damp(speed, travel, 18, stepTime)
+    pace = damp(pace, min(1, travel / 1.45), 23, stepTime)
+    // Preserve the final stride direction while fading back to a rest pose.
+    if (travel > 0.04) {
+      forward = damp(forward, F / actual, 19, stepTime)
+      side = damp(side, R / actual, 19, stepTime)
+    }
+    steering = damp(steering, clamp((state.turn || 0) / 6, -1, 1), 14, stepTime)
+    gait = state.gait ?? gait + dt * gaitRate(travel)
+    const run = smooth(speed, 2.1, SPRINT)
+    const lateral = abs(side)
+    const drive = pace * (0.54 + run * 0.46)
+    const armBeat = cos(gait - 0.28) * drive
+    const weight = cos(gait - 0.96) * pace
+    const shift = (0.053 - run * 0.018) * weight
+    // Pelvis leads the stride, shoulders counter-rotate, gaze stays on the target.
+    const pelvisYaw = cos(gait - 0.12) * forward * drive * 0.204 - drive * side * 0.27 + turn * 0.36
+    const chestYaw =
+      turn - armBeat * forward * 0.25 - drive * side * 0.37 + steering * 0.12 - 0.24 * guard + 0.31 * hurt
     const lean =
       0.029 +
-      0.196 * pace +
+      drive * (0.12 + 0.18 * forward) +
       0.09 * guard +
-      0.85 * tuck +
-      0.88 * death +
-      strike * (swing * (overhead ? 0.58 : 0.34) - 0.13) -
+      0.91 * death +
+      strike * (swing * (overhead ? 0.61 : 0.35) - 0.13) -
       hurt * 0.5 -
       0.12 * heal
+    const leanSide = -0.061 * weight - drive * side * 0.226 + steering * 0.154 + 0.13 * hurt + 0.19 * death
+    const period = TAU / gaitRate(max(1, speed))
+    const cycleDistance = period * max(1, speed)
+    const span = mix(forward < 0 ? 0.706 : 0.846, 0.466, lateral * lateral)
+    const stance = clamp(span / cycleDistance, 0.125, 0.562)
+    const compression = cos(2 * gait - TAU * stance * 0.85)
+    const strideHeight = 0.916 - 0.037 * lateral - compression * (0.024 + 0.03 * run)
     const height =
-      0.972 +
-      0.005 * breath -
+      mix(0.972 + 0.005 * breath, strideHeight, pace) -
       0.48 * death -
-      0.425 * tuck -
-      0.075 * guard -
-      0.074 * strike -
-      0.092 * hurt -
-      pace * (0.088 + 0.05 * cos(2 * phase))
-    hips.position.set(0.042 * step, height, 0)
-    hips.rotation.x = -TAU * roll
+      (0.075 - 0.042 * pace) * guard -
+      0.084 * strike -
+      0.092 * hurt
+    const lunge = strike * (0.19 * swing - 0.059) - 0.09 * hurt
+
+    // Cross(up, travel) is the rolling axis, independent of the lock-on yaw.
+    // Offset the pelvis about the center of the folded body, not the ankles.
+    rollAxis.set(-(state.rollForward ?? 1), 0, -(state.rollRight || 0))
+    if (rollAxis.lengthSq() < 0.001) rollAxis.set(-1, 0, 0)
+    rollAxis.normalize()
+    hips.quaternion.setFromAxisAngle(rollAxis, TAU * roll)
+    invRoll.copy(hips.quaternion).invert()
+    localUp.copy(up).applyQuaternion(invRoll)
+    const rollingHeight = 0.508 + 0.25 * abs(localUp.z) + 0.094 * abs(localUp.x)
+    hips.position.set(0, -0.116 * tuck, 0.318 * tuck).applyQuaternion(hips.quaternion)
+    hips.position.x += shift * (1 - tuck)
+    hips.position.y += mix(height, rollingHeight, tuck)
+    hips.position.z -= lunge
+    belt.rotation.set(0, pelvisYaw, 0.057 * weight)
     torso.rotation.set(
-      -lean + 0.012 * breath,
-      turn + step * 0.18 - 0.22 * guard + hurt * 0.31,
-      -0.064 * step + 0.134 * hurt + 0.19 * death,
+      mix(-lean + 0.012 * breath, -1.18, tuck),
+      mix(chestYaw, rollAxis.z * 0.136, tuck),
+      leanSide * (1 - tuck),
       'YXZ',
     )
     inverse.copy(torso.quaternion).invert()
     head.rotation.set(
-      lean * 0.67 - 0.019 * breath - death * 1.13 - 0.61 * tuck + 0.34 * heal,
-      -turn * 0.65 - step * 0.16 + 0.066 * sin(0.9 * time),
-      -hurt * 0.29,
+      mix(lean * 0.69 - 0.019 * breath - death * 1.13 + 0.34 * heal, -0.51, tuck),
+      (-chestYaw * 0.74 + 0.105 * steering + 0.066 * sin(0.9 * time)) * (1 - tuck),
+      -hurt * 0.29 - 0.54 * leanSide,
     )
 
     for (const leg of legs) {
       const s = leg.s
-      const lift = max(0, -s * cos(phase)) * pace
+      // One cycle is measured from this boot's touchdown. Stance is shorter
+      // at sprint speeds, leaving an airborne phase between consecutive contacts.
+      const cycle = (((gait / TAU + (s > 0 ? 0 : 0.5)) % 1) + 1) % 1
+      const contact = cycle < stance
+      const support = min(1, cycle / stance)
+      const flight = max(0, (cycle - stance) / (1 - stance))
+      const heel = forward * (0.176 - run * 0.094)
+      const toe = -forward * (0.41 + 0.41 * run)
+      const pitch = contact
+        ? heel * (1 - smooth(support, 0, 0.31)) + toe * smooth(support, 0.55, 1)
+        : toe * (1 - smooth(flight, 0.19, 0.72)) +
+          heel * smooth(flight, 0.55, 0.85) -
+          max(0, forward) * (0.19 + run * 0.31) * sin(PI * smooth(flight, 0, 0.53))
+      const lift = sin(PI * flight) * (0.108 + run * 0.164) * (1 - lateral * 0.31)
+      const travelSpan = stance * cycleDistance
+      const step =
+        (contact
+          ? 0.439 - support
+          : smooth(flight, 0.112, 0.91) -
+            0.561 -
+            0.118 * sin(PI * smooth(flight, 0, 0.31)) +
+            0.101 * sin(PI * smooth(flight, 0.68, 1))) * travelSpan
+      const width = 0.151 + 0.146 * lateral + 0.038 * guard
+      const x = s * width + side * step
+      const z = s * (0.12 * lateral + 0.056 * guard) - forward * step
+      // Advect the point on the sole opposite the measured motion. Do not
+      // lock a foot across a reversal or drag an old contact around a corner.
+      const anchor = leg.anchor
+      const angle = clamp((state.turn || 0) * dt, -0.34, 0.34)
+      if (contact && leg.planted && cycle >= leg.phase && travel > 0.1) {
+        const ax = cos(angle) * anchor.x - sin(angle) * anchor.z - R * dt
+        const az = sin(angle) * anchor.x + cos(angle) * anchor.z + F * dt
+        const release = smooth((ax - x) ** 2 + (az - z) ** 2, 0.003, 0.069)
+        anchor.set(mix(ax, x, release), 0, mix(az, z, release))
+      } else anchor.set(x, 0, z)
+      leg.planted = contact && pace > 0.6
+      leg.phase = cycle
+      const bootPitch = pitch * pace
+      const footYaw = -s * 0.144 - side * 0.383 * pace * (0.66 + s * side * 0.34)
+      // The bottom ring of the sabaton spans local z = -0.23 ... +0.116.
+      const pivot = bootPitch >= 0 ? 0.116 : -0.23
+      const soleY = 0.114 * cos(bootPitch) + pivot * sin(bootPitch)
+      const soleZ = pivot * (1 - cos(bootPitch)) + 0.114 * sin(bootPitch)
+      const strikeStep = s < 0 ? smooth(p, 0.03, impact) : smooth(p, impact, 0.88)
+      const actionLift = strike * sin(PI * strikeStep) * (s < 0 ? 0.122 : 0.069)
       target.set(
-        s * (0.184 + 0.052 * strike - 0.051 * pace) - hips.position.x,
-        0.114 - height + 0.239 * lift,
-        s * (0.124 * (1 - pace) + step * 0.357 + 0.143 * strike + 0.128 * guard),
+        mix(s * (0.184 + 0.052 * strike), s * max(0.04, s * anchor.x), pace) + sin(footYaw) * soleZ - shift,
+        soleY - height + lift * pace + actionLift,
+        mix(s * (0.124 + 0.19 * strike + 0.128 * guard), anchor.z, pace) + cos(footYaw) * soleZ + lunge,
       )
-      target.lerp(temp.set(s * 0.164, -0.245, 0.184 * s), tuck)
+      target.lerp(temp.set(s * 0.182, -0.218, 0.027 + s * 0.075), tuck)
       target.lerp(temp.set(s * 0.166, -0.364, 0.433), death)
+      leg.origin.set(s * 0.111 * cos(pelvisYaw), 0.005 * s * weight, -s * 0.111 * sin(pelvisYaw))
+      leg.pole.set(s * 0.156 + side * pace * 0.53, 0.48 * tuck, -1)
       leg.place(target)
-      leg.end.rotation.set(-0.45 * lift - 0.86 * death, -s * 0.15, 0)
+      leg.end.rotation.set(mix(bootPitch, -0.552, tuck) - 0.86 * death, footYaw, 0, 'YXZ')
     }
 
-    // The strike is authored as an arc in actor space. Counter-rotate the wrist
-    // against the torso so the blade crosses center on the damage frame.
-    let yaw = 1.91 - 0.32 * step + 0.27 * pace
-    let pitch = -0.556 + 0.024 * breath + pace * 0.24
-    target.set(0.456, 0.024 + 0.012 * breath + 0.18 * pace, 0.083 - 0.28 * step)
-    other.set(-0.359, 0.014 + pace * 0.135, -0.185 + 0.3 * step)
+    // Author the blade arc in the actor's frame. Counter-rotating the wrist
+    // against the chest keeps the center crossing on the damage frame.
+    const pump = armBeat * forward
+    const follow = cos(gait - 0.64) * drive
+    let yaw = 1.91 + 0.37 * follow * forward + 0.43 * drive - 0.22 * steering
+    let pitch = -0.556 + 0.024 * breath + drive * 0.31 - 0.104 * follow
+    target.set(
+      0.456 - armBeat * side * 0.163,
+      0.024 + 0.012 * breath + 0.18 * drive + 0.148 * max(0, -pump),
+      0.083 + 0.344 * pump - 0.073 * drive,
+    )
+    other.set(
+      -0.359 + armBeat * side * 0.164,
+      0.014 + drive * 0.15 + 0.252 * max(0, pump),
+      -0.185 - 0.46 * pump,
+    )
     if (attacking) {
       const arc = (1 - 2 * swing) * reverse
       const attackYaw = overhead ? arc * 0.36 : arc * 1.68
-      const attackPitch = overhead ? 2.32 - 3.05 * smooth(swing, 0, 0.88) : arc * 0.66 - 0.08
+      const attackPitch = overhead ? 2.32 - 3.05 * smooth(swing, 0, 0.798) : arc * 0.66 - 0.08
       yaw = mix(yaw, attackYaw, strike)
       pitch = mix(pitch, attackPitch, strike)
       target.lerp(
@@ -1222,22 +1394,37 @@ export function createKnight() {
       )
       other.lerp(temp.set(-0.591, 0.285, 0.293), strike)
     }
-    target.lerp(temp.set(0.299, 0.386, -0.478), guard)
+    target.lerp(temp.set(0.299, 0.386 + 0.04 * weight, -0.478), guard)
     target.lerp(temp.set(0.62, 0.241, 0.212), hurt)
-    target.lerp(temp.set(0.394, 0.048, -0.158), tuck + death)
+    target.lerp(temp.set(0.347, 0.047, -0.444), tuck)
+    target.lerp(temp.set(0.394, 0.048, -0.158), death)
     other.lerp(temp.set(-0.123, 0.63, -0.448), heal)
     other.lerp(temp.set(-0.312, 0.445, -0.392), guard)
-    other.lerp(temp.set(-0.321, 0.126, -0.362), tuck + death)
+    other.lerp(temp.set(-0.327, 0.138, -0.51), tuck)
+    other.lerp(temp.set(-0.321, 0.126, -0.362), death)
     yaw = mix(yaw, -0.916, guard)
     pitch = mix(pitch, 0.962, guard)
-    yaw = mix(yaw, PI / 2, tuck + death)
-    pitch = mix(pitch, -0.08, tuck + death)
+    // Align the blade with the roll axis, away from the body and terrain.
+    const sign = rollAxis.x > 0 ? 1 : -1
+    yaw = mix(yaw, Math.atan2(abs(rollAxis.x), -sign * rollAxis.z), tuck)
+    yaw = mix(yaw, PI / 2, death)
+    pitch = mix(pitch, 0, tuck)
+    pitch = mix(pitch, -0.08, death)
     right.place(target.applyQuaternion(inverse))
-    const handY = height + temp.copy(right.end.position).applyQuaternion(torso.quaternion).y
-    pitch = max(pitch, -Math.asin(clamp((handY - 0.046) / swordLength, 0, 1)))
+    const handY =
+      hips.position.y + temp.copy(right.end.position).applyQuaternion(torso.quaternion).dot(localUp)
     axis.set(sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
     xAxis.set(-sin(yaw) * sin(pitch), cos(pitch), cos(yaw) * sin(pitch))
-    zAxis.crossVectors(xAxis, axis)
+    const floorLimit = clamp((0.056 - handY) / swordLength, -1, 1)
+    if (axis.dot(localUp) < floorLimit) {
+      axis
+        .addScaledVector(localUp, -axis.dot(localUp))
+        .normalize()
+        .multiplyScalar(sqrt(1 - floorLimit * floorLimit))
+        .addScaledVector(localUp, floorLimit)
+    }
+    zAxis.crossVectors(xAxis, axis).normalize()
+    xAxis.crossVectors(axis, zAxis)
     orientation.makeBasis(xAxis, axis, zAxis)
     right.end.quaternion.setFromRotationMatrix(orientation).premultiply(inverse)
     other.applyQuaternion(inverse)
@@ -1247,7 +1434,19 @@ export function createKnight() {
     left.place(other)
     left.end.rotation.set(heal * 1.31, 0, 0.128)
     flask.visible = heal > 0.02
-    flutter(time, pace, tuck, death, turn)
+    if (blendAge < blendDuration) {
+      const remaining = 1 - smooth(blendAge, 0, blendDuration)
+      for (const q of joints) {
+        q.node.position.lerp(q.from, remaining)
+        q.node.quaternion.slerp(q.rot, remaining)
+      }
+    }
+    if (tuck > 0 || (recoveringRoll && blendAge < blendDuration)) clearFloor(tuck)
+    floor
+      .copy(up)
+      .applyQuaternion(invRoll.copy(hips.quaternion).invert())
+      .applyQuaternion(inverse.copy(torso.quaternion).invert())
+    flutter(time, dt, drive * forward, drive * side, chestYaw + steering, tuck, death, floor, hips.position.y)
   }
   update(0, 0)
   return { root, tip, base, update }

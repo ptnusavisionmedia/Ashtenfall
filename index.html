@@ -83,8 +83,11 @@
       <div class="bar posture"><div id="posture"></div></div>
     </div>
     <div id="lesson">
-      <div class="desktop"><kbd>W A S D</kbd> Bergerak　 <kbd>Klik kiri</kbd> Serang　 <kbd>Spasi</kbd> Hindar　 <kbd>Esc</kbd> Jeda</div>
-      <div class="mobile">Geser sisi kiri untuk mendekati Vael</div>
+      <div id="padHint" hidden><kbd>LS</kbd> Bergerak　 <kbd>RB / RT</kbd> Serang　 <kbd>B</kbd> Hindar　 <kbd>LB</kbd> Tangkis</div>
+      <div id="standardHint">
+        <div class="desktop"><kbd>W A S D</kbd> Bergerak　 <kbd>Klik kiri</kbd> Serang　 <kbd>Spasi</kbd> Hindar　 <kbd>Esc</kbd> Jeda</div>
+        <div class="mobile">Geser sisi kiri untuk mendekati Vael</div>
+      </div>
     </div>
     <div class="mobile" id="touchpad">
       <div id="stick"><b></b></div>
@@ -117,11 +120,11 @@
         <span>Tahan untuk menangkis</span><div><kbd>F</kbd></div>
         <span>Minum ramuan</span><div><kbd>R</kbd></div>
         <span>Kunci / lepas target</span><div><kbd>Q</kbd></div>
-        <span>Kamera bebas</span><div>Seret layar / <kbd>←</kbd><kbd>→</kbd></div>
+        <span>Kamera bebas</span><div>Seret layar / tombol arah</div>
         <span>Jeda</span><div><kbd>Esc</kbd></div>
       </div>
       <div class="controls mobile">
-        <span>Bergerak</span><div>Geser sisi kiri</div>
+        <span>Bergerak / Lari</span><div>Geser kiri / tarik lebih jauh</div>
         <span>Serangan ringan / berat</span><div>Pedang / Pedang +</div>
         <span>Hindar / Tangkis</span><div>Panah / Perisai</div>
         <span>Minum ramuan</span><div>Botol</div>
@@ -137,6 +140,7 @@
       <label>Batas FPS<select id="fps"><option>60</option><option>30</option></select></label>
       <label>Volume musik<input id="music" type="range" min="0" max="100"></label>
       <label>Volume efek<input id="sfx" type="range" min="0" max="100"></label>
+      <label>Sensitivitas kamera<input id="sensitivity" type="range" min="40" max="180" step="5"></label>
       <label>Getaran kamera<input id="shake" type="checkbox"></label>
       <p class="advice" id="qualityNote"></p>
       <nav class="choices"><button data-go="back">Kembali</button></nav>

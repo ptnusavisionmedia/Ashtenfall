@@ -2,6 +2,8 @@ import './style.css'
 import { Battle, BOSS_HP, clamp } from './combat.js'
 import { Sound } from './audio.js'
 import { World } from './world.js'
+import { aim } from './motion.js'
+import { GamepadInput } from './gamepad.js'
 
 const $ = (id) => document.getElementById(id)
 const all = (selector) => Array.from(document.querySelectorAll(selector))
@@ -11,6 +13,7 @@ const settings = {
   quality: 'auto',
   fps: matchMedia('(pointer: coarse)').matches ? 30 : 60,
   shake: !reduced,
+  sensitivity: 100,
   music: 45,
   sfx: 73,
   muted: false,
@@ -20,6 +23,7 @@ try {
   for (const k of Object.keys(settings)) if (typeof settings[k] === typeof saved[k]) settings[k] = saved[k]
   if (!['auto', 'low', 'high'].includes(settings.quality)) settings.quality = 'auto'
   if (![30, 60].includes(settings.fps)) settings.fps = 30
+  settings.sensitivity = clamp(settings.sensitivity, 40, 180)
 } catch {}
 const save = () => {
   try {
@@ -36,7 +40,9 @@ let lastFrame = 0,
   returnTo = 'titleScreen',
   endTime = 0
 const keys = new Set()
-const joy = { x: 0, y: 0, id: null }
+const joy = { x: 0, y: 0, id: null, sprint: false }
+const controller = new GamepadInput()
+let guardUntil = 0
 let drag = null,
   guardTouch = false
 const input = { x: 0, z: 0, guard: false, sprint: false }
@@ -104,7 +110,7 @@ function qualityNote() {
     high: 'Detail lebih tajam dengan resolusi hingga 2,15 megapiksel.',
   }[settings.quality]
 }
-for (const k of ['quality', 'fps', 'music', 'sfx', 'shake']) {
+for (const k of ['quality', 'fps', 'music', 'sfx', 'sensitivity', 'shake']) {
   const el = $(k)
   if (k === 'shake') el.checked = settings[k]
   else el.value = settings[k]
@@ -131,11 +137,11 @@ function select(n, beep = true) {
 }
 function clearInput() {
   keys.clear()
+  guardUntil = 0
   guardTouch = false
   drag = null
-  joy.id = null
-  joy.x = joy.y = 0
-  $('stick').firstElementChild.style.transform = ''
+  resetJoy()
+  if (battle) battle.pending = null
 }
 function show(next) {
   clearInput()
@@ -297,9 +303,10 @@ addEventListener('keydown', (e) => {
       return
     }
     keys.add(code)
+    if (code === 'KeyF' && !e.repeat) guardUntil = battle.time + 0.075
     if (actions[code]) {
       e.preventDefault()
-      if (!e.repeat) battle.request(actions[code])
+      if (!e.repeat) requestAction(actions[code])
     }
   } else if (nav.length && !e.target.matches('input,select')) {
     if (['ArrowUp', 'ArrowDown', 'KeyW', 'KeyS'].includes(code)) {
@@ -326,15 +333,39 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) interrupt()
 })
 
+function resetJoy() {
+  joy.id = null
+  joy.x = joy.y = 0
+  joy.sprint = false
+  const stick = $('stick')
+  stick.style.transform = stick.firstElementChild.style.transform = ''
+  stick.classList.remove('sprinting')
+}
+function beginJoy(e) {
+  const stick = $('stick')
+  const r = stick.getBoundingClientRect()
+  joy.id = e.pointerId
+  joy.radius = Math.max(31, r.width * 0.37)
+  const x = r.x + r.width / 2,
+    y = r.y + r.height / 2
+  const floating = Math.hypot(x - e.clientX, y - e.clientY) > r.width * 0.56
+  joy.cx = floating ? e.clientX : x
+  joy.cy = floating ? e.clientY : y
+  stick.style.transform = 'translate(' + (joy.cx - x) + 'px,' + (joy.cy - y) + 'px)'
+  moveJoy(e)
+}
 function moveJoy(e) {
-  const r = $('stick').getBoundingClientRect(),
-    d = r.width * 0.37
-  const x = e.clientX - r.x - r.width / 2,
-    y = e.clientY - r.y - r.height / 2
-  const f = Math.max(d, Math.hypot(x, y))
-  joy.x = x / f
-  joy.y = y / f
-  $('stick').firstElementChild.style.transform = 'translate(' + joy.x * d + 'px,' + joy.y * d + 'px)'
+  const x = (e.clientX - joy.cx) / joy.radius,
+    y = (e.clientY - joy.cy) / joy.radius
+  const length = Math.hypot(x, y)
+  const gain = clamp((length - 0.12) / 0.88, 0, 1) / Math.max(0.001, length)
+  joy.x = x * gain
+  joy.y = y * gain
+  joy.sprint = length > (joy.sprint ? 1.23 : 1.53)
+  const stick = $('stick')
+  stick.classList.toggle('sprinting', joy.sprint)
+  stick.firstElementChild.style.transform =
+    'translate(' + joy.x * joy.radius + 'px,' + joy.y * joy.radius + 'px)'
 }
 addEventListener('pointerdown', (e) => {
   if (screen !== 'hud' || battle.end) return
@@ -343,27 +374,34 @@ addEventListener('pointerdown', (e) => {
   e.preventDefault()
   e.target.setPointerCapture(e.pointerId)
   if (button) {
-    if (button.dataset.act === 'guard') guardTouch = e.pointerId
-    else battle.request(button.dataset.act)
+    if (button.dataset.act === 'guard') {
+      guardTouch = e.pointerId
+      guardUntil = battle.time + 0.075
+    } else requestAction(button.dataset.act)
   } else if (e.pointerType === 'touch' && e.clientX < innerWidth * 0.45) {
-    joy.id = e.pointerId
-    moveJoy(e)
+    if (joy.id === null) beginJoy(e)
   } else if (e.button === 2) {
-    battle.request('heavy')
+    requestAction('heavy')
   } else {
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, mouse: e.pointerType === 'mouse' }
+    drag = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      moved: false,
+      mouse: e.pointerType !== 'touch' && e.button === 0,
+    }
   }
 })
 addEventListener('pointermove', (e) => {
   if (screen !== 'hud') return
   if (joy.id === e.pointerId) moveJoy(e)
   if (drag?.id === e.pointerId) {
-    const x = e.clientX - drag.x,
-      y = e.clientY - drag.y
-    if (drag.moved || Math.hypot(x, y) > 7) {
+    const dx = e.clientX - drag.x,
+      dy = e.clientY - drag.y
+    if (drag.moved || Math.hypot(dx, dy) > 9) {
       drag.moved = true
       if (battle.lock) battle.request('lock')
-      world.orbit(x, y)
+      world.orbit(dx, dy)
       drag.x = e.clientX
       drag.y = e.clientY
     }
@@ -371,29 +409,65 @@ addEventListener('pointermove', (e) => {
 })
 function pointerEnd(e) {
   if (guardTouch === e.pointerId) guardTouch = false
-  if (joy.id === e.pointerId) {
-    joy.x = joy.y = 0
-    joy.id = null
-    $('stick').firstElementChild.style.transform = ''
-  }
+  if (joy.id === e.pointerId) resetJoy()
   if (drag?.id === e.pointerId) {
-    if (e.type === 'pointerup' && drag.mouse && !drag.moved && screen === 'hud') battle.request('attack')
+    if (e.type === 'pointerup' && drag.mouse && !drag.moved && screen === 'hud') requestAction('attack')
     drag = null
   }
 }
 addEventListener('pointerup', pointerEnd)
 addEventListener('pointercancel', pointerEnd)
-function getInput(dt) {
-  if (!battle.lock) world.orbit(+(keys.has('ArrowRight') - keys.has('ArrowLeft')) * dt * 460, 0)
-  const x = keys.has('KeyD') - keys.has('KeyA') + joy.x
-  const z = keys.has('KeyS') - keys.has('KeyW') + joy.y
+addEventListener('lostpointercapture', pointerEnd)
+
+function readMovement() {
+  const pad = controller.state
+  const x = keys.has('KeyD') - keys.has('KeyA') + joy.x + pad.x
+  const z = keys.has('KeyS') - keys.has('KeyW') + joy.y + pad.z
+  // The locked movement basis follows the duel, independent of camera lag.
+  const yaw = battle.lock ? aim(battle.p, battle.b) : world.rig.yaw
   const f = Math.max(Math.hypot(x, z), 1),
-    s = Math.sin(world.yaw),
-    c = Math.cos(world.yaw)
+    s = Math.sin(yaw),
+    c = Math.cos(yaw)
   input.x = (c * x + s * z) / f
   input.z = (c * z - s * x) / f
-  input.guard = keys.has('KeyF') || !!guardTouch
-  input.sprint = keys.has('ShiftLeft') || keys.has('ShiftRight')
+}
+function requestAction(action) {
+  readMovement()
+  const moving = Math.hypot(input.x, input.z) > 0.035
+  battle.request(action, moving ? Math.atan2(-input.x, -input.z) : undefined)
+}
+function pollController(dt) {
+  const lastPad = controller.index
+  const pad = controller.poll(dt)
+  if (lastPad !== controller.index) {
+    $('padHint').hidden = controller.index < 0
+    $('standardHint').hidden = controller.index >= 0
+    if (lastPad >= 0 && screen === 'hud' && !battle.end) {
+      show('pause')
+      return
+    }
+  }
+  const mode = screen
+  for (const action of pad.pressed) {
+    if (mode !== screen) return
+    if (mode === 'hud') {
+      if (action === 'pause') go('pause')
+      else if (['lock', 'attack', 'heavy', 'heal', 'dodge'].includes(action)) requestAction(action)
+    } else if (action === 'down' || action === 'up') {
+      select(selected + (action === 'down' ? 1 : -1))
+    } else if (action === 'accept') nav[selected]?.click()
+    else if ((action === 'pause' || action === 'back') && mode === 'pause') go('resume')
+    else if (action === 'back' && (mode === 'guide' || mode === 'settings')) go('back')
+  }
+}
+function getInput(dt) {
+  const pad = controller.state
+  const horizontal = keys.has('ArrowRight') - keys.has('ArrowLeft')
+  const vertical = keys.has('ArrowDown') - keys.has('ArrowUp')
+  if (battle.lock && (horizontal || vertical)) battle.request('lock')
+  if (!battle.lock) world.orbit((horizontal + pad.lookX) * dt * 470, (vertical + pad.lookY) * dt * 390)
+  input.guard = keys.has('KeyF') || guardTouch !== false || pad.guard || battle.time < guardUntil
+  input.sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') || joy.sprint || pad.sprint
 }
 function meter(id, val) {
   $(id).style.transform = 'scaleX(' + val + ')'
@@ -462,6 +536,10 @@ function results() {
 }
 function frame(now) {
   requestAnimationFrame(frame)
+  if (screen !== 'hud') {
+    pollController(0)
+    if (screen === 'hud') return
+  }
   if (screen === 'titleScreen') {
     if (now - renderAt >= 1000 / 24) {
       renderAt = now
@@ -473,12 +551,17 @@ function frame(now) {
   const target = 1000 / settings.fps
   if (lastFrame && now < renderAt - 1.1) return
   const elapsed = lastFrame ? now - lastFrame : target
-  renderAt = lastFrame ? Math.max(now, renderAt + target) : now + target
+  renderAt = lastFrame ? Math.max(now + target * 0.45, renderAt + target) : now + target
   lastFrame = now
   const dt = Math.min(0.1, elapsed / 1000)
+  pollController(dt)
+  if (screen !== 'hud') return
   getInput(dt)
-  const steps = Math.max(1, Math.ceil(dt * 90))
-  for (let i = 0; i < steps; i++) battle.tick(dt / steps, input)
+  const steps = Math.max(1, Math.ceil(dt * 120))
+  for (let i = 0; i < steps; i++) {
+    readMovement()
+    battle.tick(dt / steps, input)
+  }
   world.adapt(elapsed)
   hud(world.draw(dt, battle))
   if (battle.end && battle.time - endTime > 2.36) results()

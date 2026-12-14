@@ -5,7 +5,8 @@ import { createCitadel } from './citadel.js'
 import { createSky } from './sky.js'
 import { createArena } from './arena.js'
 import { createFX } from './fx.js'
-import { aim, clamp } from './combat.js'
+import { clamp } from './motion.js'
+import { CameraRig } from './camera.js'
 
 function shadow(size) {
   const c = document.createElement('canvas')
@@ -38,6 +39,7 @@ export class World {
     const scene = (this.scene = new T.Scene())
     scene.fog = new T.FogExp2(0xc9ab85, 0.009)
     this.camera = new T.PerspectiveCamera(55, 1, 0.08, 550)
+    this.rig = new CameraRig()
     this.sky = createSky()
     const sun = new T.DirectionalLight(0xffd597, 3.25)
     this.sun = sun
@@ -61,10 +63,9 @@ export class World {
     this.reset()
   }
   reset() {
-    this.yaw = 0
-    this.pitch = 0
+    this.rig.reset()
     this.eclipse = 0
-    this.shake = 0
+    this.lastTime = 0
     this.fx.reset()
   }
   configure() {
@@ -99,41 +100,18 @@ export class World {
   effect(name, battle) {
     this.fx.burst(name, battle)
     const hit = { hurt: 0.135, parry: 0.093, ground: 0.086, impact: 0.059, nova: 0.11, stagger: 0.056 }[name]
-    if (hit && this.settings.shake) this.shake = hit
+    if (hit && this.settings.shake) this.rig.shake = hit * 0.48
   }
   orbit(dx, dy) {
-    this.yaw -= dx * 0.005
-    this.pitch = clamp(this.pitch - dy * 0.003, -0.35, 0.32)
+    const gain = this.settings.sensitivity / 100
+    this.rig.orbit(dx * 0.005 * gain, dy * 0.003 * gain)
   }
   draw(dt, battle) {
-    const { p, b, lock, time } = battle
+    const { p, b, time } = battle
     const cam = this.camera
-    if (lock) {
-      const diff = aim(p, b) - this.yaw
-      this.yaw += Math.atan2(Math.sin(diff), Math.cos(diff)) * (1 - Math.exp(-dt * 12))
-      this.pitch *= Math.exp(-dt * 7)
-    }
-    const yaw = this.yaw,
-      s = Math.sin(yaw),
-      c = Math.cos(yaw)
-    const combat = 1 - T.MathUtils.smoothstep(Math.hypot(b.x - p.x, b.z - p.z), 5, 20)
-    const narrow = clamp((1.07 - cam.aspect) * 2.1, 0, 1)
-    const boom = 3.86 + 1.64 * combat + narrow * 0.38
-    // Move to the knight's right on portrait screens to keep Vael in view.
-    const offset = (0.99 + 0.33 * combat) * (1 - narrow * 0.19)
-    this.shake *= Math.exp(-dt * 13)
-    const jitter = () => this.shake * (Math.random() - 0.5)
-    cam.position.set(
-      p.x + boom * s + c * offset + jitter(),
-      1.43 + 1.34 * combat + jitter() - this.pitch * 3.7,
-      p.z + boom * c - s * offset,
-    )
-    cam.rotation.set(
-      0.01 - 0.15 * combat + this.pitch + jitter() * 0.045,
-      yaw + 0.034 + 0.036 * combat + 0.058 * narrow,
-      0,
-      'YXZ',
-    )
+    this.rig.follow(cam, battle, dt, this.settings.shake)
+    const animationDt = Math.max(0, time - this.lastTime)
+    this.lastTime = time
     this.sky.position.copy(cam.position)
     this.eclipse = T.MathUtils.damp(this.eclipse, b.enraged && b.hp > 0 ? 1 : 0, 1.8, dt)
     this.sky.material.uniforms.eclipse.value = this.eclipse
@@ -145,9 +123,9 @@ export class World {
     this.warden.root.rotation.y = b.yaw
     this.ps.position.set(p.x - 0.055, 0.019, p.z + 0.19)
     this.bs.position.set(b.x - 0.15, 0.022, b.z + 0.37)
-    this.knight.update(time, dt, p)
-    this.warden.update(time, dt, battle.awake ? b : { ...b, action: 'awaken' })
-    this.fx.update(time, dt, battle)
+    this.knight.update(time, animationDt, p)
+    this.warden.update(time, animationDt, battle.awake ? b : { ...b, action: 'awaken' })
+    this.fx.update(time, animationDt, battle)
     this.renderer.render(this.scene, cam)
     return this.projection.set(b.x, b.action === 'awaken' ? 2.1 : 2.62, b.z).project(cam)
   }

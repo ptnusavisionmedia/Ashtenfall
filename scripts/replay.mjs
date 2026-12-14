@@ -50,22 +50,22 @@ try {
   assert.ok(await page.isVisible('#hud'))
   const events = new Map([
     [1, '+w'],
-    [106, '-w'],
-    [115, '+f'],
-    [119, '-f'],
-    [122, 'k'],
-    [153, 'k'],
-    [184, 'k'],
-    [243, '+f'],
-    [248, '-f'],
-    [251, 'k'],
-    [291, 'k'],
-    [375, '+w Space'],
-    [376, '-w'],
-    [394, 'k'],
-    [434, '+f'],
-    [439, '-f'],
-    [451, 'k'],
+    [108, '-w'],
+    [116, '+f'],
+    [121, '-f'],
+    [124, 'k'],
+    [155, 'k'],
+    [186, 'k'],
+    [245, '+f'],
+    [250, '-f'],
+    [253, 'k'],
+    [293, 'k'],
+    [377, '+w Space'],
+    [378, '-w'],
+    [396, 'k'],
+    [436, '+f'],
+    [441, '-f'],
+    [453, 'k'],
   ])
   for (let frame = 1; frame <= 560; ) {
     const event = events.get(frame)
@@ -79,8 +79,8 @@ try {
     while (n < 8 && !events.has(frame + n)) n++
     await advance(n)
     frame += n
-    if (frame === 106) await snap('duel')
-    if (frame === 375) await snap('rage')
+    if (frame === 108) await snap('duel')
+    if (frame === 377) await snap('rage')
   }
   await page.waitForTimeout(400)
   await snap('victory')

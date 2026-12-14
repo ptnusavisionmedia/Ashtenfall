@@ -682,6 +682,13 @@ input[type='checkbox'] {
     background: #f1dba366;
     border: 1px solid #ffeabdba;
   }
+  #stick.sprinting {
+    border-color: var(--gold);
+    box-shadow: 0 0 0 4px #efbe5e30, inset 0 0 14px #efbe5e60;
+  }
+  #stick.sprinting b {
+    background: #ffd587b0;
+  }
   #touchpad {
     --size: clamp(44px, 11vmin, 68px);
   }

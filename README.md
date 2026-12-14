@@ -13,19 +13,22 @@ Pilih **Mulai Perjalanan** lalu dekati Vael. Bar merah menunjukkan nyawa, bar hi
 | Tindakan | PC | Layar sentuh |
 | --- | --- | --- |
 | Bergerak | WASD | Geser stik kiri |
-| Berlari | Tahan Shift sambil bergerak | — |
+| Berlari | Tahan Shift sambil bergerak | Tarik stik melewati lingkaran hingga tepinya menyala |
 | Serangan ringan | Klik kiri atau J | Pedang |
 | Serangan berat | Klik kanan atau K | Pedang + |
 | Berguling | Spasi dan arah gerak | Panah melingkar |
 | Bertahan | Tahan F | Tahan perisai |
 | Minum ramuan | R | Botol |
 | Kunci atau lepas target | Q | Bidikan |
-| Putar kamera | Seret layar, atau gunakan ← dan → setelah melepas target | Geser di sisi kanan |
+| Putar kamera | Seret layar atau gunakan tombol arah | Geser di sisi kanan |
 | Jeda | Esc | Ikon jeda |
 
 - Lepas tombol serang dan istirahat sejenak untuk mengisi stamina. Tanpa arah gerak, berguling akan membawa karakter menjauh dari Vael.
 - Tekan tangkis sesaat sebelum tebasan mendarat. Saat gelombang api mendekat, bergulinglah melewatinya.
 - Setiap percobaan memberi tiga ramuan. Pengaturan dan rekor waktu tercepat disimpan di browser jika penyimpanan lokal tersedia.
+- Saat target terkunci, A dan D mengitari Vael. Pilih arah saat menekan Spasi untuk berguling ke samping atau mundur tanpa berbalik. Geser layar untuk melepas kunci dan putar kamera, lalu tekan Q untuk mengunci kembali. Kecepatan kamera bebas dapat diatur di Pengaturan.
+- Pada layar sentuh, mulai geser di sisi kiri layar untuk memunculkan stik di bawah jari. Geser sedikit untuk berjalan pelan.
+- Gamepad standar memakai stik kiri untuk bergerak, stik kanan untuk kamera bebas, tekan stik kanan untuk mengunci target, tahan A untuk berlari, B untuk berguling, LB untuk menangkis, RB dan RT untuk menyerang, X untuk minum ramuan, dan Menu untuk jeda. Nama tombol mengikuti tata letak Xbox.
 - **Pengaturan → Ringan → 30 FPS** membatasi jumlah piksel, mengurangi partikel, dan menghemat daya. Mode Adaptif mengatur resolusi saat bermain. Pada layar sentuh, batas awalnya 30 FPS.
 
 ## Pengembangan
