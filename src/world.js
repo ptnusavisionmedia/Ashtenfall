@@ -8,7 +8,7 @@ import { createFX } from './fx.js'
 import { clamp } from './motion.js'
 import { CameraRig } from './camera.js'
 import { createLighting } from './lighting.js'
-import { attacks, contactPoint } from './strikes.js'
+import { attacks, contactPoint, inReach } from './strikes.js'
 
 function shadow(size) {
   const c = document.createElement('canvas')
@@ -112,8 +112,7 @@ export class World {
     const { p, b, time } = battle
     const swing = attacks[b.action]
     const recoil = time - Math.max(p.parryAt, p.blockAt) < 0.19
-    if (!recoil && !(p.action === 'guard' && swing?.step && Math.hypot(p.x - b.x, p.z - b.z) <= swing.reach))
-      return null
+    if (!recoil && !(p.action === 'guard' && swing?.step && inReach(b, p, swing))) return null
     if (!recoil || this.clash) {
       // Sample just past the hilt. A tap on the very frame of contact can
       // precede the first raised pose, in which case use the guard stance.

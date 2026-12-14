@@ -141,6 +141,7 @@ h1 span {
   display: flex;
   align-items: center;
   justify-content: center;
+  white-space: nowrap;
   gap: 1.35em;
   color: #e9c580;
   text-transform: uppercase;
@@ -364,6 +365,15 @@ label {
 .controls div {
   text-align: right;
 }
+.controls.gamepad {
+  display: none;
+}
+#hud:has(#padHint:not([hidden])) ~ #overlay .controls:not(.gamepad) {
+  display: none;
+}
+#hud:has(#padHint:not([hidden])) ~ #overlay .controls.gamepad {
+  display: grid;
+}
 label {
   display: flex;
   align-items: center;
@@ -494,6 +504,7 @@ input[type='checkbox'] {
 }
 .enemyText {
   display: flex;
+  gap: 0.65em;
   align-items: baseline;
   justify-content: space-between;
   font-size: 1.35em;
@@ -538,6 +549,7 @@ input[type='checkbox'] {
 }
 #feedback {
   bottom: 18%;
+  width: 90%;
   font-size: 1.2em;
   letter-spacing: 0.05em;
   color: #ffdfa1;
@@ -821,6 +833,8 @@ input[type='checkbox'] {
   }
   .subtitle {
     font-size: 10px;
+    letter-spacing: 0.32em;
+    gap: 0.66em;
   }
 }
 @media (prefers-reduced-motion: reduce) {

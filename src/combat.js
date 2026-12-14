@@ -1,5 +1,6 @@
 // Simulation lives outside the renderer so timing is consistent at 30 and 60 fps.
-import { SPRINT, aim, bound, clamp, ease, move, steer, syncStride } from './motion.js'
+import { SPRINT, aim, angle, bound, clamp, ease, move, steer, syncStride } from './motion.js'
+import { Tactics } from './tactics.js'
 import { attacks, intersects, playerStrike, rollDistance, strikeDistance } from './strikes.js'
 export { aim, clamp } from './motion.js'
 
@@ -59,7 +60,7 @@ function act(a, action, duration = 1) {
   a.duration = duration
 }
 export class Battle {
-  constructor(emit = () => {}) {
+  constructor(emit = () => {}, duel = 1) {
     this.emit = emit
     this.p = {
       ...actor(13, 0, 100),
@@ -96,7 +97,7 @@ export class Battle {
     this.parryUntil = -1
     this.counterUntil = -1
     this.wave = null
-    this.round = 0
+    this.ai = new Tactics(duel)
     this.parries = 0
     this.totalHits = 0
   }
@@ -104,7 +105,7 @@ export class Battle {
     if (this.end) return
     if (action === 'lock') {
       this.lock = !this.lock
-      this.emit('message', this.lock ? 'Target terkunci' : 'Kamera bebas')
+      this.emit('message', this.lock ? 'Target locked' : 'Free camera')
     } else if (Object.hasOwn(buffer, action)) {
       if (action === 'guard') this.guardDown = true
       if (this.pending?.action === 'dodge' && action !== 'dodge') return
@@ -128,11 +129,11 @@ export class Battle {
   activate(action, direction) {
     const { p, b } = this
     if (costs[action] > p.stamina) {
-      this.emit('message', 'Stamina habis')
+      this.emit('message', 'Out of stamina')
       return
     }
     if (action === 'heal' && (!p.flasks || p.hp >= 100)) {
-      this.emit('message', p.flasks ? 'Nyawa penuh' : 'Ramuan habis')
+      this.emit('message', p.flasks ? 'Health full' : 'No flasks left')
       return
     }
     this.parryUntil = -1
@@ -182,6 +183,7 @@ export class Battle {
           p.guardAt = this.time
           this.parryUntil = this.time + parryWindow
           this.comboTimer = 0
+          this.emit('raiseGuard')
         }
       } else this.activate(queued, yawAtPress)
     }
@@ -318,6 +320,7 @@ export class Battle {
         this.strike(45, 58, true)
         if (b.action !== 'stagger' && !this.end) {
           act(b, 'idle')
+          this.ai.recover(b, dist(p, b))
           this.rest = 0.96
         }
         return
@@ -346,8 +349,15 @@ export class Battle {
     }
     act(p, 'hurt', heroTime.hurt)
   }
+  windup(action) {
+    const { ai, b } = this
+    ai.commit(action, this.elapsed, b.enraged)
+    const duration = action === 'feint' ? 0.7 : attacks[action].duration * (b.enraged ? 0.86 : 1)
+    act(b, action, duration)
+    this.emit('tell', action)
+  }
   enemy(dt) {
-    const { p, b } = this
+    const { p, b, ai } = this
     const distance = dist(p, b)
     if (!this.awake) {
       if (distance > 14.5) return
@@ -356,6 +366,7 @@ export class Battle {
       this.emit('awaken')
     }
     this.elapsed += dt
+    ai.observe(this.elapsed, p, b)
     if (this.wave) {
       const w = this.wave
       w.r += dt * 12.2
@@ -367,53 +378,76 @@ export class Battle {
       if (this.end) return
     }
     const old = b.progress
-    b.progress = clamp(old + dt / b.duration, 0, 1)
+    // Stretch the windup only, leaving the release, sound and blade crossing
+    // on the same animation frames as a regular swing.
+    const hold =
+      ai.delay && attacks[b.action]?.step
+        ? ai.delay * 10 * ease(old, 0.21, 0.25) * (1 - ease(old, 0.31, 0.35))
+        : 0
+    b.progress = clamp(old + dt / (b.duration + hold), 0, 1)
     const t = b.progress
     if (!free(b.action)) {
       const swing = attacks[b.action]
       if (swing) {
-        if (t < 0.39) steer(b, aim(b, p), dt, 6)
+        const commitAt = b.action === 'backhand' ? 0.34 : 0.39
+        if (t < commitAt) steer(b, aim(b, p), dt, 7, 3.8)
         const travel = swing.step * (ease(t, 0.27, 0.59) - ease(old, 0.27, 0.59))
         if (travel > 0 && distance > 2.15) advance(b, Math.min(travel, distance - 2.15))
-        if (t >= 0.45 && old < 0.45 && swing.step) this.emit('enemySwing')
+        const cue = swing.contact - 0.21 / b.duration
+        if (t >= cue && old < cue && swing.step) this.emit('enemySwing')
         if (!b.hit) {
           if (b.action === 'nova' && t >= swing.contact) {
             b.hit = true
             this.wave = { x: b.x, z: b.z, r: 0, hit: false }
             this.emit('nova')
           } else if (b.action !== 'nova') {
-            if (intersects(b, p, swing)) this.receive(swing.damage)
+            if (intersects(b, p, swing)) {
+              this.receive(swing.damage)
+              if (this.end || attacks[b.action] !== swing) return
+            }
             if (b.action === 'slam' && b.hit && p.blockAt !== this.time) this.emit('ground')
           }
         }
+        const linkAt = b.action === 'slam' ? 0.835 : 0.77
+        if (swing.step && old < linkAt && t >= linkAt && (b.enraged || b.hp > BOSS_HP * 0.5)) {
+          const next = ai.link(b, p, distance)
+          if (next) return this.windup(next)
+        }
+      } else if (b.action === 'feint') {
+        steer(b, aim(b, p), dt, 5.5, 3.1)
+        if (t >= 1 && distance < 6.5) {
+          const next = distance > 5.2 ? 'thrust' : ai.follow
+          ai.follow = ''
+          return this.windup(next)
+        }
       } else if (b.action === 'awaken') steer(b, aim(b, p), dt, 5)
       if (b.progress >= 1 && !this.end) {
-        this.rest = b.action === 'awaken' ? 0.06 : b.enraged ? 0.19 : 0.46
+        this.rest = b.action === 'awaken' ? 0.06 : ai.recover(b, distance)
         act(b, 'idle')
       }
+      return
+    }
+    if (this.time - b.parryAt < 0.58) {
+      this.rest -= dt
       return
     }
     if (!b.enraged && b.hp <= BOSS_HP * 0.5) {
       b.enraged = true
       b.poise = 0
+      ai.commit('nova', this.elapsed, true)
       act(b, 'nova', 2.35)
       this.emit('rage')
       return
     }
     this.rest -= dt
-    steer(b, aim(b, p), dt, 5)
-    const far = distance > 4.2
-    if (this.rest <= 0 && (distance <= 5.75 || (b.enraged && this.round % 5 === 3))) {
-      const plan = b.enraged
-        ? ['sweep', 'thrust', 'slam', 'nova', 'sweep']
-        : ['slam', 'sweep', 'thrust', 'sweep', 'nova']
-      let choice = plan[this.round++ % plan.length]
-      if (far && choice !== 'nova') choice = 'thrust'
-      act(b, choice, attacks[choice].duration * (b.enraged ? 0.86 : 1))
-      this.emit('tell', choice)
-    } else if (distance > 3.1) {
-      b.action = 'walk'
-    } else b.action = 'idle'
+    const facing = aim(b, p)
+    steer(b, facing, dt, 6, 3.9)
+    const chase = ai.retreat > 1.6 || b.enraged
+    const inRange = distance <= (chase ? 6.55 : 5.75)
+    const canCast = ai.last && this.elapsed >= ai.nextWave && distance > 7 && distance < 13
+    if (this.rest <= 0 && (inRange || canCast) && Math.abs(angle(facing - b.yaw)) < 0.65)
+      this.windup(ai.open(distance, this.elapsed, b.enraged))
+    else b.action = 'walk'
   }
   finish(end) {
     this.end = end
@@ -446,10 +480,10 @@ export class Battle {
       oldYaw = p.yaw
     this.hero(dt, input)
     if (!this.end) this.enemy(dt)
-    const chase = b.action === 'walk' ? (b.enraged ? 3.95 : 3.15) : 0
-    move(b, -Math.sin(b.yaw) * chase, -Math.cos(b.yaw) * chase, dt, chase ? 9 : 16)
-    b.speed = Math.hypot(b.vx, b.vz) / 3.95
+    if (b.action === 'walk') this.ai.step(b, p, dt, dist(b, p), ARENA - 1.7)
+    else move(b, 0, 0, dt, 16)
     bound(b, ARENA - 1.7)
+    b.speed = Math.hypot(b.vx, b.vz) / 3.95
     const gap = dist(p, b)
     if (gap < 1.68) {
       // Preserve sideways velocity without shoving Vael across the arena.

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Line3, Vector3 } from 'three'
+import { Line3, Triangle, Vector3 } from 'three'
 import { createKnight } from '../src/knight.js'
 import { createWarden } from '../src/warden.js'
 import { attacks, playerStrike } from '../src/strikes.js'
@@ -40,10 +40,12 @@ test('the rendered edge follows the same side crossings as the hit checks', () =
         const tip = toContact(knight, 'attack', combo, combo === 2 ? 0.67 : 0.55, t, fps)
         assert.ok(Math.abs(Math.atan2(-tip.x, -tip.z) - side) < 0.06)
       }
-      const sweep = attacks.sweep
-      const t = sweep.contact + sweep.slope * side
-      const tip = toContact(warden, 'sweep', 0, sweep.duration, t, fps)
-      assert.ok(Math.abs(Math.atan2(-tip.x, -tip.z) - side) < 0.06)
+      for (const name of ['sweep', 'backhand']) {
+        const cut = attacks[name]
+        const t = cut.contact + cut.slope * side
+        const tip = toContact(warden, name, 0, cut.duration, t, fps)
+        assert.ok(Math.abs(Math.atan2(-tip.x, -tip.z) - side) < 0.06)
+      }
     }
     const thrust = toContact(knight, 'attack', 0, 0.51, 0.44, fps, true)
     assert.ok(Math.abs(thrust.x) < 0.18 && thrust.z < -2.55 && thrust.y > 1 && thrust.y < 1.9)
@@ -65,7 +67,7 @@ test('the incoming blade meets a raised guard on the parry frame', () => {
   const edge = new Line3()
   const nearest = new Vector3()
   for (const fps of [30, 60]) {
-    for (const action of ['slam', 'sweep', 'thrust']) {
+    for (const action of ['slam', 'sweep', 'thrust', 'backhand']) {
       const { duration, contact } = attacks[action]
       const hitTime = duration * contact
       const guard = new Vector3(0.18, 1.55, -1.85)
@@ -84,6 +86,66 @@ test('the incoming blade meets a raised guard on the parry frame', () => {
       warden.tip.getWorldPosition(edge.end)
       edge.closestPointToPoint(guard, true, nearest)
       assert.ok(nearest.distanceTo(guard) < 0.1, `${action} at ${fps} fps`)
+    }
+  }
+})
+
+test('both gauntlets hold the same hilt through a sustained guard and a heavy windup', () => {
+  const sword = knight.root.getObjectByName('Dawnblade')
+  const hands = []
+  knight.root.traverse((obj) => {
+    if (obj.name === 'Fingers') hands.push(obj)
+  })
+  assert.equal(hands.length, 2)
+  const rear = hands.find((hand) => hand.parent !== sword.parent)
+  for (const fps of [30, 60]) {
+    for (const action of ['guard', 'heavy']) {
+      knight.update(0, 0, { action: 'idle' })
+      for (let i = 1; i <= fps * 0.45; i++) {
+        const time = i / fps
+        knight.update(time, 1 / fps, {
+          action,
+          guardAt: action === 'guard' ? 0 : -10,
+          progress: time / 0.98,
+        })
+        if (time < 0.32) continue
+        const hand = sword.worldToLocal(rear.getWorldPosition(new Vector3()))
+        assert.ok(Math.hypot(hand.x, hand.z) < 0.01)
+        assert.ok(hand.y < -0.1 && hand.y > -0.22)
+      }
+    }
+  }
+})
+
+test('the pommel clears the upper arm plates when drawing back from a riposte', () => {
+  const sword = knight.root.getObjectByName('Dawnblade')
+  const plates = []
+  knight.root.traverse((obj) => {
+    if (obj.isMesh && obj.parent.name === 'Rerebrace') plates.push(obj)
+  })
+  assert.ok(plates.length >= 2)
+  const pommel = new Vector3(),
+    nearest = new Vector3()
+  const face = new Triangle()
+  for (const fps of [30, 60]) {
+    knight.update(0, 0, { action: 'idle' })
+    for (let i = 1; i <= 0.51 * fps; i++) {
+      const time = i / fps
+      knight.update(time, 1 / fps, { action: 'attack', riposte: true, progress: time / 0.51 })
+      for (const plate of plates) {
+        // Enclose the widest ring of the pommel, then check against the
+        // actual triangles. Axis-aligned bounds overestimate bent elbows.
+        plate.worldToLocal(sword.localToWorld(pommel.set(0, -0.223, 0)))
+        const { index, attributes } = plate.geometry
+        for (let j = 0; j < index.count; j += 3) {
+          face.a.fromBufferAttribute(attributes.position, index.getX(j))
+          face.b.fromBufferAttribute(attributes.position, index.getX(j + 1))
+          face.c.fromBufferAttribute(attributes.position, index.getX(j + 2))
+          if (face.getArea() === 0) continue // Collapsed vertices at the poles of rounded details.
+          face.closestPointToPoint(pommel, nearest)
+          assert.ok(pommel.distanceToSquared(nearest) >= 0.034 ** 2, `frame ${i} at ${fps} FPS`)
+        }
+      }
     }
   }
 })

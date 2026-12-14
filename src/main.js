@@ -36,6 +36,7 @@ let screen = 'titleScreen',
   selected = 0,
   nav = []
 let lastFrame = 0,
+  duel = 0,
   renderAt = 0,
   returnTo = 'titleScreen',
   endTime = 0
@@ -43,7 +44,7 @@ const keys = new Set()
 const joy = { x: 0, y: 0, id: null, sprint: false }
 const controller = new GamepadInput()
 let drag = null,
-  guardTouch = false
+  guardPointer = null
 const input = { x: 0, z: 0, guard: false, sprint: false }
 
 // Fine radial engraving on the menu and HUD seal.
@@ -97,16 +98,16 @@ function syncSound() {
   sound.configure(settings)
   all('[data-go=sound]').forEach((button) => {
     button.querySelector('use').setAttribute('href', settings.muted ? '#silent' : '#sound')
-    button.title = settings.muted ? 'Nyalakan suara' : 'Matikan suara'
+    button.title = settings.muted ? 'Unmute sound' : 'Mute sound'
     button.setAttribute('aria-label', button.title)
   })
 }
 syncSound()
 function qualityNote() {
   $('qualityNote').textContent = {
-    auto: 'Resolusi mengikuti performa perangkat. Bayangan bergerak mengikuti karakter.',
-    low: 'Bayangan sederhana dan partikel lebih sedikit. Pilih 30 FPS untuk menghemat daya.',
-    high: 'Detail logam dan bayangan dinamis dengan resolusi hingga 2,15 megapiksel.',
+    auto: 'Resolution adjusts during play to keep movement smooth. Dynamic shadows stay on.',
+    low: 'Simpler shadows and fewer particles. Choose 30 FPS to save power.',
+    high: 'Detailed reflections and dynamic shadows at up to 2.15 megapixels.',
   }[settings.quality]
 }
 for (const k of ['quality', 'fps', 'music', 'sfx', 'sensitivity', 'shake']) {
@@ -136,7 +137,7 @@ function select(n, beep = true) {
 }
 function clearInput() {
   keys.clear()
-  guardTouch = false
+  guardPointer = null
   drag = null
   resetJoy()
   battle?.clearInput()
@@ -183,10 +184,10 @@ function emit(name, value) {
     case 'rage':
       sound.scene('rage')
       sound.play('roar')
-      note('Gerhana membara · Hindari gelombang!', 1.85)
+      note('Burning eclipse · Roll through the flames!', 1.85)
       break
     case 'tell':
-      if (value === 'nova') note('Gelombang api', 1.6)
+      if (value === 'nova') note('Flame wave incoming', 1.6)
       break
     case 'defeat':
     case 'victory':
@@ -196,10 +197,10 @@ function emit(name, value) {
       break
     default:
       sound.play(name)
-      if (name === 'stagger') note('Kuda-kuda Vael runtuh', 1.65)
-      if (name === 'parry') note('Tangkisan sempurna · Serang balik!', 0.55)
-      if (name === 'impact' && battle.p.riposte) note('Serangan balasan', 0.74)
-      if (name === 'break') note('Pertahanan patah')
+      if (name === 'stagger') note('Vael staggered · Strike now!', 1.65)
+      if (name === 'parry') note('Perfect parry · Counter!', 0.55)
+      if (name === 'impact' && battle.p.riposte) note('Riposte', 0.74)
+      if (name === 'break') note('Guard broken')
   }
 }
 async function start() {
@@ -210,17 +211,17 @@ async function start() {
   try {
     if (!world) world = new World($('world'), settings)
     world.reset()
-    battle = new Battle(emit)
+    battle = new Battle(emit, ++duel)
     feedbackTime = 0
-    announce('Pelataran Senja')
+    announce('Court of Dusk')
     const pos = world.draw(0, battle)
     hud(pos)
     show('hud')
   } catch (e) {
     console.error(e)
     $('reason').textContent = e.message?.includes('WebGL')
-      ? 'Game ini memerlukan WebGL 2. Aktifkan akselerasi grafis di browser, lalu buka kembali game.'
-      : 'Terjadi kesalahan saat menyiapkan arena. Muat ulang game untuk mencoba lagi.'
+      ? 'Ashenfall needs WebGL 2. Enable hardware acceleration in your browser, then reopen the game.'
+      : 'The arena could not load. Reload the game to try again.'
     battle = null
     show('error')
   }
@@ -231,9 +232,10 @@ if (!document.fullscreenEnabled) {
   document.querySelector('.actions i').hidden = true
 }
 document.addEventListener('fullscreenchange', () => {
-  document
-    .querySelector('[data-go=fullscreen] use')
-    .setAttribute('href', document.fullscreenElement ? '#shrink' : '#expand')
+  const button = document.querySelector('[data-go=fullscreen]')
+  button.title = document.fullscreenElement ? 'Exit fullscreen' : 'Enter fullscreen'
+  button.setAttribute('aria-label', button.title)
+  button.querySelector('use').setAttribute('href', document.fullscreenElement ? '#shrink' : '#expand')
 })
 function go(to) {
   if (screen === 'loading') return
@@ -318,7 +320,10 @@ addEventListener('keydown', (e) => {
   }
 })
 addEventListener('keyup', (e) => keys.delete(e.code))
-addEventListener('contextmenu', (e) => e.preventDefault())
+addEventListener('contextmenu', (e) => {
+  // Some browsers dispatch this on release, after Esc has opened pause.
+  if (battle) e.preventDefault()
+})
 addEventListener('resize', size)
 function interrupt() {
   clearInput()
@@ -363,33 +368,52 @@ function moveJoy(e) {
   stick.firstElementChild.style.transform =
     'translate(' + joy.x * joy.radius + 'px,' + joy.y * joy.radius + 'px)'
 }
+function raiseGuard(e) {
+  guardPointer = e.pointerId
+  if (drag?.id === e.pointerId) drag = null
+  battle.request('guard')
+}
+function beginDrag(e) {
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, mouse: e.pointerType !== 'touch' }
+}
+function endDrag(e, released) {
+  if (drag?.id !== e.pointerId) return
+  if (released && drag.mouse && !drag.moved && screen === 'hud') requestAction('attack')
+  drag = null
+}
 addEventListener('pointerdown', (e) => {
   if (screen !== 'hud' || battle.end) return
   const button = e.target.closest('button')
   if (button && !button.dataset.act) return
   e.preventDefault()
   e.target.setPointerCapture(e.pointerId)
-  if (button) {
-    if (button.dataset.act === 'guard') {
-      guardTouch = e.pointerId
-      battle.request('guard')
-    } else requestAction(button.dataset.act)
+  if (e.button === 2 || button?.dataset.act === 'guard') {
+    raiseGuard(e)
+  } else if (e.button === 1) {
+    requestAction('heavy')
+  } else if (button) {
+    requestAction(button.dataset.act)
   } else if (e.pointerType === 'touch' && e.clientX < innerWidth * 0.45) {
     if (joy.id === null) beginJoy(e)
-  } else if (e.button === 2) {
-    requestAction('heavy')
-  } else {
-    drag = {
-      id: e.pointerId,
-      x: e.clientX,
-      y: e.clientY,
-      moved: false,
-      mouse: e.pointerType !== 'touch' && e.button === 0,
-    }
-  }
+  } else if (e.button === 0) beginDrag(e)
 })
 addEventListener('pointermove', (e) => {
-  if (screen !== 'hud') return
+  if (screen !== 'hud' || battle.end) return
+  // With one mouse button already down, further button changes arrive as
+  // pointermove. A counter can start before the player lets go of guard.
+  if (
+    e.pointerType === 'mouse' &&
+    e.button !== -1 &&
+    (guardPointer === e.pointerId || drag?.id === e.pointerId)
+  ) {
+    if (e.button === 2) {
+      if (e.buttons & 2) raiseGuard(e)
+      else guardPointer = null
+    } else if (e.button === 0) {
+      if (e.buttons & 1) beginDrag(e)
+      else endDrag(e, true)
+    } else if (e.button === 1 && e.buttons & 4) requestAction('heavy')
+  }
   if (joy.id === e.pointerId) moveJoy(e)
   if (drag?.id === e.pointerId) {
     const dx = e.clientX - drag.x,
@@ -404,12 +428,9 @@ addEventListener('pointermove', (e) => {
   }
 })
 function pointerEnd(e) {
-  if (guardTouch === e.pointerId) guardTouch = false
+  if (guardPointer === e.pointerId) guardPointer = null
   if (joy.id === e.pointerId) resetJoy()
-  if (drag?.id === e.pointerId) {
-    if (e.type === 'pointerup' && drag.mouse && !drag.moved && screen === 'hud') requestAction('attack')
-    drag = null
-  }
+  endDrag(e, e.type === 'pointerup' && e.button === 0)
 }
 addEventListener('pointerup', pointerEnd)
 addEventListener('pointercancel', pointerEnd)
@@ -462,7 +483,7 @@ function getInput(dt) {
   const vertical = keys.has('ArrowDown') - keys.has('ArrowUp')
   if (battle.lock && (horizontal || vertical)) battle.request('lock')
   if (!battle.lock) world.orbit((horizontal + pad.lookX) * dt * 470, (vertical + pad.lookY) * dt * 390)
-  input.guard = keys.has('KeyF') || guardTouch !== false || pad.guard
+  input.guard = keys.has('KeyF') || guardPointer !== null || pad.guard
   input.sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') || joy.sprint || pad.sprint
 }
 function meter(id, val) {
@@ -498,23 +519,23 @@ function hud(pos) {
 }
 function results() {
   const win = battle.end === 'victory'
-  $('ending').textContent = win ? 'Sumpah Terpenuhi' : 'Kau Gugur'
+  $('ending').textContent = win ? 'Oath Fulfilled' : 'You Have Fallen'
   $('result').classList.toggle('defeat', !win)
   const m = Math.floor(battle.elapsed / 60)
   const s = String(Math.floor(battle.elapsed) % 60).padStart(2, '0')
   const duration = m + ':' + s
-  let heading = 'Sisa nyawa Vael  ·  ' + battle.b.hp + ' / ' + BOSS_HP
+  let heading = 'Vael’s health  ·  ' + battle.b.hp + ' / ' + BOSS_HP
   if (win) {
-    heading = 'Vael telah tumbang.'
+    heading = 'Vael has fallen.'
     try {
       const key = 'ashenfall.best'
       const best = Number(localStorage.getItem(key))
       if (!best || battle.elapsed < best) {
         localStorage.setItem(key, String(battle.elapsed))
-        heading = 'Rekor baru  ·  ' + duration
+        heading = 'New personal best'
       } else {
         heading =
-          'Rekor terbaik  ·  ' + Math.floor(best / 60) + ':' + String(Math.floor(best) % 60).padStart(2, '0')
+          'Personal best  ·  ' + Math.floor(best / 60) + ':' + String(Math.floor(best) % 60).padStart(2, '0')
       }
     } catch {}
   }
@@ -524,10 +545,11 @@ function results() {
     duration +
     '   ·   ' +
     battle.totalHits +
-    ' serangan berhasil   ·   ' +
+    (battle.totalHits === 1 ? ' hit' : ' hits') +
+    '   ·   ' +
     battle.parries +
-    ' tangkisan sempurna'
-  document.querySelector('[data-go=retry]').textContent = win ? 'Bertarung Lagi' : 'Coba Lagi'
+    (battle.parries === 1 ? ' perfect parry' : ' perfect parries')
+  document.querySelector('[data-go=retry]').textContent = win ? 'Fight Again' : 'Try Again'
   show('result')
 }
 function frame(now) {

@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { contactPoint, playerStrike } from './strikes.js'
+import { attacks, contactPoint, playerStrike } from './strikes.js'
 
 const glow = {
   transparent: true,
@@ -402,12 +402,8 @@ export function createFX(scene, knight, warden, clouds) {
     const deflect = !swing && p.action !== 'dodge' && parry >= 0 && parry < 0.152
     const attack = swing && p.progress >= swing.trailIn && p.progress <= swing.trailOut
     hero(t, attack || deflect, deflect ? 0.57 : p.riposte ? 0.8 : 1)
-    boss(
-      t,
-      (b.action === 'sweep' || b.action === 'slam' || b.action === 'thrust') &&
-        b.progress > 0.428 &&
-        b.progress < 0.71,
-    )
+    const cut = attacks[b.action]
+    boss(t, cut?.step && b.progress > cut.contact - 0.152 && b.progress < cut.contact + 0.13)
     ring(t, wave)
     tick(dt)
   }

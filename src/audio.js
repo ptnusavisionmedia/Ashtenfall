@@ -338,6 +338,10 @@ export class Sound {
         air(2570, 563, 0.18, 0.177, 0.008)
         this.tone(bus, t, this.bow, 158 * bend, 60, 0.192, 0.436, 0.038)
         break
+      case 'raiseGuard':
+        air(630, 2360, 0.143, 0.132, 0.043)
+        ring(1483 * bend, 0.021, 0.104, 0.042)
+        break
       case 'parry':
         // Long, inharmonic steel resonance marks a clean deflection. The
         // higher modes die first, leaving the lower pitch through hit-stop.

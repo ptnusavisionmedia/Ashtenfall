@@ -953,9 +953,9 @@ function lowerLimb(isLeg, s) {
         [-0.043, 0.076, 0.079],
       ]
     : [
-        [-0.286, 0.068, 0.069],
-        [-0.263, 0.061, 0.067],
-        [-0.245, 0.054, 0.057],
+        [-0.248, 0.056, 0.058],
+        [-0.226, 0.056, 0.059],
+        [-0.211, 0.052, 0.056],
         [-0.196, 0.054, 0.059],
         [-0.15, 0.063, 0.068],
         [-0.101, 0.069, 0.079],
@@ -1004,17 +1004,17 @@ function lowerLimb(isLeg, s) {
     p.rings(
       dark,
       [
-        [-0.332, 0.052],
-        [-0.301, 0.053],
-        [-0.244, 0.051],
+        [-0.264, 0.042],
+        [-0.239, 0.048],
+        [-0.208, 0.051],
       ],
       16,
     )
     p.rings(
       iron,
       [
-        [-0.258, 0.063],
-        [-0.238, 0.067],
+        [-0.238, 0.061],
+        [-0.219, 0.062],
         [-0.198, 0.068],
         [-0.177, 0.074],
       ],
@@ -1074,56 +1074,113 @@ function lowerLimb(isLeg, s) {
   return p
 }
 
+const wristBack = 0.096
+const wristDrop = 0.018
+const rearGrip = -0.137
+
 function gauntlet(s) {
   const p = new Part()
-  p.orb(hide, s * 0.013, 0, 0.009, 0.046, 0.069, 0.061, 12, 'cloth')
-  // Scaled hand plate with individually protected curled finger joints.
-  p.rings(
-    steel,
-    [
-      [-0.056, 0.025, 0.044, 0.004, s * 0.037],
-      [-0.042, 0.033, 0.057, 0.003, s * 0.038],
-      [0.014, 0.035, 0.064, 0, s * 0.04],
-      [0.047, 0.029, 0.061, 0.003, s * 0.04],
-      [0.054, 0.014, 0.047, 0.003, s * 0.04],
-    ],
-    16,
-    'engraved',
+  // The hilt occupies a continuous cylindrical opening along +Y. The
+  // forearm meets the heel of the hand on +Z, behind the knuckles.
+  const sections = [
+    [-0.026, 0.041, 0.011, 0.048, 0.003],
+    [-0.009, 0.043, 0.018, 0.055, 0.002],
+    [0.014, 0.041, 0.022, 0.057, 0.002],
+    [0.031, 0.028, 0.032, 0.058, 0.001],
+    [0.047, 0.012, 0.044, 0.057, -0.006],
+    [0.072, 0.004, 0.047, 0.05, -0.013],
+    [wristBack, 0, 0.045, 0.044, -wristDrop],
+    [0.104, 0, 0.034, 0.035, -wristDrop],
+  ]
+  const palm = (u, i, scale) => {
+    const [z, x, w, h, y] = sections[i]
+    return [s * (x + w * cos(u) * scale), y + h * sin(u) * scale, z]
+  }
+  p.surface(hide, 16, sections.length - 1, (u, v, i) => palm(TAU * u, i, 1), 'cloth', true)
+  p.surface(steel, 12, 5, (u, v, i) => palm((u - 0.5) * 2.76, i, 1.133), 'engraved')
+  p.ridge(
+    brass,
+    0.0032,
+    Array.from({ length: 13 }, (_, j) => palm((j / 12 - 0.5) * 2.76, 5, 1.135)),
   )
+  // Separate dorsal scales follow each finger and overlap a leather underglove.
   for (let i = 0; i < 4; i++) {
-    const y = -0.042 + 0.027 * i,
-      h = i === 0 ? 0.82 : 1
-    const a = [0.049 * s, y, -0.036 * h],
-      b = [0.015 * s, y + 0.001, -0.063 * h]
-    const c = [-0.029 * s, y + 0.001, -0.051 * h],
-      d = [-0.048 * s, y, -0.003]
-    p.ridge(dark, 0.013, [a, b, c, d])
-    for (const [start, end] of [
-      [a, b],
-      [b, c],
-      [c, d],
-    ]) {
-      const point = (t, r) => [mix(start[0], end[0], t), y, mix(start[2], end[2], t), r]
+    const y = -0.041 + 0.0276 * i
+    const size = [0.89, 0.982, 1.025, 0.96][i]
+    const curl = (a, radius = 1) => {
+      const r = 0.0226 + 0.0141 * size
+      return [s * r * cos(a), y - 0.005 * sin(a) + 0.0016 * a, -r * sin(a), radius * size]
+    }
+    const path = [-0.14, 0.46, 1.04, 1.61, 2.12, 2.738, 3.28, 3.65]
+    p.ridge(
+      hide,
+      0.0126,
+      path.map((a) => curl(a)),
+      'cloth',
+      7,
+    )
+    const joints = [0.301, 1.527, 2.688, 3.657]
+    for (let j = 0; j < 3; j++) {
+      const from = joints[j],
+        to = joints[j + 1]
       p.ridge(
-        i % 2 ? steel : iron,
-        0.015 * h,
-        [point(0, 0.71), point(0.16, 1), point(0.7, 0.969), point(0.89, 0.74)],
+        j === 1 ? iron : steel,
+        0.0151,
+        [
+          curl(from, 0.85),
+          curl(mix(from, to, 0.166), 1),
+          curl(mix(from, to, 0.518), 1.05),
+          curl(mix(from, to, 0.875), 1.01),
+          curl(to, j === 2 ? 0.48 : 0.8),
+        ],
         'plate',
-        6,
+        7,
       )
     }
-    p.orb(steel, ...a, 0.021, 0.014, 0.021, 8)
-    p.orb(brass, 0.062 * s, y, -0.047 * h, 0.005, 0.005, 0.005, 6)
+    p.orb(steel, 0.042 * s, y, -0.019, 0.019, 0.014, 0.022, 8)
+    p.ridge(iron, 0.0119, [
+      [0.05 * s, y, -0.019],
+      [0.06 * s, y, 0.004],
+      [0.058 * s, y * 0.92, 0.027, 0.641],
+      [0.052 * s, y * 0.78, 0.052, 0.11],
+    ])
+    p.orb(brass, 0.057 * s, y, -0.023, 0.0044, 0.0044, 0.0044, 6)
   }
+  // The thumb crosses the index and middle finger. Leave the grip exposed
+  // between the web of the thumb and the raised collar of the guard.
+  p.ridge(
+    hide,
+    0.021,
+    [
+      [0, 0.02, 0.062],
+      [-0.024 * s, 0.046, 0.042],
+      [-0.04 * s, 0.05, 0.021],
+      [-0.048 * s, 0.04, -0.007],
+      [-0.042 * s, 0.021, -0.031, 0.631],
+    ],
+    'cloth',
+    8,
+  )
   p.ridge(
     iron,
     0.022,
     [
-      [0.018 * s, 0.045, 0.022],
-      [-0.026 * s, 0.058, 0.03],
-      [-0.054 * s, 0.046, 0],
-      [-0.051 * s, 0.021, -0.04, 0.76],
-      [-0.04 * s, 0.017, -0.045, 0.26],
+      [-0.013 * s, 0.035, 0.054, 0.78],
+      [-0.032 * s, 0.051, 0.039],
+      [-0.047 * s, 0.052, 0.015],
+      [-0.051 * s, 0.046, 0.001, 0.849],
+    ],
+    'plate',
+    8,
+  )
+  p.ridge(
+    steel,
+    0.019,
+    [
+      [-0.053 * s, 0.045, 0.001, 0.847],
+      [-0.055 * s, 0.039, -0.007],
+      [-0.05 * s, 0.027, -0.024],
+      [-0.041 * s, 0.021, -0.035, 0.51],
     ],
     'plate',
     8,
@@ -1197,19 +1254,19 @@ function greatsword() {
   p.rings(
     hide,
     [
-      [-0.241, 0.023],
-      [0.122, 0.024],
+      [-0.201, 0.021],
+      [0.122, 0.021],
     ],
     12,
     'cloth',
   )
   for (let i = 0; i < 14; i++) {
-    const y = i * 0.026 - 0.232
+    const y = i * 0.023 - 0.196
     p.rings(
       i % 4 ? bronze : brass,
       [
-        [y, 0.025],
-        [y + 0.005, 0.025],
+        [y, 0.022],
+        [y + 0.005, 0.022],
       ],
       10,
       'plate',
@@ -1219,12 +1276,12 @@ function greatsword() {
   p.rings(
     steel,
     [
-      [-0.341, 0],
-      [-0.307, 0.041],
-      [-0.282, 0.045],
-      [-0.253, 0.035],
-      [-0.24, 0.027],
-      [-0.226, 0.028],
+      [-0.255, 0],
+      [-0.236, 0.029],
+      [-0.22, 0.033],
+      [-0.209, 0.027],
+      [-0.201, 0.023],
+      [-0.192, 0.024],
     ],
     12,
     'engraved',
@@ -1232,9 +1289,9 @@ function greatsword() {
   p.rings(
     brass,
     [
-      [-0.303, 0.044],
-      [-0.291, 0.047],
-      [-0.285, 0.046],
+      [-0.232, 0.032],
+      [-0.226, 0.034],
+      [-0.22, 0.034],
     ],
     12,
   )
@@ -1419,7 +1476,12 @@ function limb(parent, materials, s, leg) {
     b = leg ? 0.442 : 0.313
   const upper = upperLimb(leg, s).mount(parent, materials, leg ? 'Cuisse' : 'Rerebrace')
   const lower = lowerLimb(leg, s).mount(parent, materials, leg ? 'Greave' : 'Vambrace')
-  const end = (leg ? sabaton() : gauntlet(s)).mount(parent, materials, leg ? 'Boot' : 'Gauntlet')
+  const end = leg ? sabaton().mount(parent, materials, 'Boot') : new THREE.Group()
+  if (!leg) {
+    end.name = 'Gauntlet'
+    parent.add(end)
+  }
+  const palm = leg ? null : gauntlet(s).mount(end, materials, 'Fingers')
   const cap = leg ? null : pauldron(s).mount(parent, materials, 'Pauldron')
   const pole = leg ? vec(s * 0.14, 0, -1) : vec(s * 0.48, -0.82, 1)
   const axis = vec(),
@@ -1428,6 +1490,10 @@ function limb(parent, materials, s, leg) {
   const origin = upper.position.set(s * (leg ? 0.111 : 0.239), leg ? 0 : 0.557, 0)
   if (cap) cap.position.copy(origin)
   function place(target) {
+    if (cap) {
+      origin.set(s * 0.239, 0.557, 0)
+      cap.position.copy(origin)
+    }
     axis.subVectors(target, origin)
     const d = clamp(axis.length(), 0.022, a + b - 0.0001)
     axis.normalize()
@@ -1442,7 +1508,85 @@ function limb(parent, materials, s, leg) {
     lower.quaternion.setFromUnitVectors(down, temp.subVectors(end.position, lower.position).normalize())
     if (cap) cap.quaternion.identity().slerp(upper.quaternion, 0.47)
   }
-  return { place, end, origin, pole }
+  if (leg) return { place, end, origin, pole }
+  // A blade can roll around its axis without winding the forearm up with
+  // it. Fit the socket at the heel of the palm, not in the middle of the hilt.
+  const shaft = vec(),
+    palmZ = vec(),
+    pommel = vec(),
+    wrist = vec()
+  const inv = new THREE.Quaternion()
+  const neutral = new THREE.Quaternion().setFromAxisAngle(vec(1, 0, 0), -PI / 2)
+  function fitHand(support = 1) {
+    if (support < 1) {
+      inv.copy(lower.quaternion).multiply(neutral)
+      end.quaternion.slerp(inv, 1 - support)
+    }
+    shaft.copy(up).applyQuaternion(end.quaternion)
+    palmZ.subVectors(lower.position, end.position)
+    palmZ.addScaledVector(shaft, -palmZ.dot(shaft))
+    if (palmZ.lengthSq() < 0.0484) {
+      // At full extension the elbow and the grip can become collinear.
+      // Keep the wrist on the side of the elbow instead of flipping it over.
+      temp.copy(pole).addScaledVector(shaft, -pole.dot(shaft)).normalize()
+      const near = 1 - smooth(palmZ.lengthSq(), 0.008, 0.0484)
+      palmZ.addScaledVector(temp, near * max(0, 0.142 - palmZ.dot(temp)))
+    }
+    palmZ.normalize()
+    temp.copy(palmZ).applyQuaternion(inv.copy(end.quaternion).invert())
+    palm.quaternion.setFromAxisAngle(up, Math.atan2(temp.x, temp.z))
+    wrist.copy(end.position).addScaledVector(palmZ, wristBack).addScaledVector(shaft, -wristDrop)
+    axis.subVectors(wrist, origin)
+    const distance = max(0.001, axis.length())
+    axis.normalize()
+    normal.copy(pole).addScaledVector(palmZ, 1.166)
+    normal.addScaledVector(axis, -normal.dot(axis)).normalize()
+    const stretch = max(1, distance / (a + 0.248) + 0.017)
+    const humerus = a * stretch,
+      ulna = 0.248 * stretch
+    const along = clamp(
+      (distance * distance + humerus * humerus - ulna * ulna) / (2 * distance),
+      -humerus,
+      humerus,
+    )
+    lower.position
+      .copy(origin)
+      .addScaledVector(axis, along)
+      .addScaledVector(normal, sqrt(max(0, humerus * humerus - along * along)))
+    // During a thrust the pommel passes under the elbow. Bend out around
+    // the shaft, allowing the clavicle to glide into a long extension.
+    const gap = temp.subVectors(lower.position, end.position).dot(palmZ)
+    const clearance = (1 - smooth(gap, 0.132, 0.181)) * smooth(-temp.dot(shaft), 0.118, 0.22)
+    if (clearance > 0) {
+      temp.copy(end.position).addScaledVector(shaft, -0.254).addScaledVector(palmZ, 0.165)
+      lower.position.lerp(temp, clearance * smooth(temp.distanceTo(origin), 0.278, 0.33))
+    }
+    const over = temp.subVectors(lower.position, origin).length() - a
+    if (over > 0) {
+      temp.normalize()
+      origin.addScaledVector(temp, min(0.076, over * 0.77))
+      cap.position.copy(origin)
+      lower.position.addScaledVector(temp, -max(0, over - 0.105) * 0.65)
+    }
+    // Keep the elbow guard outside the pommel as the sword comes back.
+    // Project onto the upper arm so the wrist and the blade stay on track.
+    if (s > 0) {
+      pommel.copy(end.position).addScaledVector(shaft, -0.223)
+      axis.subVectors(lower.position, origin)
+      const u = clamp(temp.subVectors(pommel, origin).dot(axis) / max(0.001, axis.lengthSq()), 0.25, 1)
+      temp.copy(origin).addScaledVector(axis, u).sub(pommel)
+      const radius = temp.length()
+      if (radius < 0.172) {
+        lower.position.addScaledVector(temp, min(0.09, (0.172 - radius) / u) / max(0.01, radius))
+      }
+    }
+    upper.scale.y = lower.position.distanceTo(origin) / a
+    lower.scale.y = lower.position.distanceTo(wrist) / 0.248
+    upper.quaternion.setFromUnitVectors(down, temp.subVectors(lower.position, origin).normalize())
+    lower.quaternion.setFromUnitVectors(down, temp.subVectors(wrist, lower.position).normalize())
+    cap.quaternion.identity().slerp(upper.quaternion, 0.47)
+  }
+  return { place, end, origin, pole, fitHand }
 }
 
 // Actor-space animation keys. Each row holds normalized time, wrist position,
@@ -1452,7 +1596,7 @@ function limb(parent, materials, s, leg) {
 const cuts = [
   // Descending forehand. Let the point fall away before drawing it back in.
   [
-    [0,    .39,-.01, .02,  1.89,-.55, .00,   .00, .03, .00, .00,  .00,  .00],
+    [0,    .42,-.01,-.15,  2.03,-.52,-.19,   .00, .03, .00, .00,  .00,  .00],
     [.14,  .55, .29, .05,  2.28, .09, .41,  -.45,-.01,-.11, .05, -.06,  .07],
     [.255, .65, .62,-.03,  1.89, .62, .89,  -.89,-.08,-.15, .12, -.09,  .11],
     [.355, .45, .64,-.45,  .795, .29,1.06,  -.24, .07,-.08, .09,  .04,  .02],
@@ -1489,7 +1633,7 @@ const cuts = [
   ],
   // Heavy overhead. Long gather, short accelerating drop, low weighted recovery.
   [
-    [0,    .39,-.01, .02,  1.89,-.55, .00,   .00, .03, .00, .00,  .00,  .00],
+    [0,    .42,-.01,-.15,  2.03,-.52,-.19,   .00, .03, .00, .00,  .00,  .00],
     [.145, .56, .22,-.12,  1.74,-.19, .11,  -.35, .24,-.09, .15, -.04,  .08],
     [.305, .28, .85,-.34,   .62,1.49, .16,  -.57,-.09,-.11, .11, -.10,  .10],
     [.412, .14,1.05, .03,   .08,2.33, .09,  -.43,-.22,-.07, .04, -.08,  .07],
@@ -1504,13 +1648,13 @@ const cuts = [
   // right ribs, extend straight down the center, retract into the return cut.
   [
     [0,    .49, .54,-.54,   .91, .46,-1.05,  -.64, .18,-.11, .12,  .05,  .09],
-    [.17,  .39, .44,-.12,   .24, .17,-1.29,  -.59, .11,-.09, .15, -.05,  .11],
-    [.259, .31, .46,-.18,  -.13, .05,-1.38,  -.33, .21,-.05, .16, -.01,  .07],
+    [.17,  .51, .41,-.40,   .24, .17,-1.29,  -.48, .11,-.09, .15, -.05,  .11],
+    [.259, .43, .43,-.48,  -.13, .05,-1.38,  -.28, .21,-.05, .16, -.01,  .07],
     [.366, .17, .51,-.69,  -.08, .03,-1.44,   .25, .32, .06, .14,  .18, -.04],
     [.44,  .13, .56,-.96,  -.07, .03,-1.39,   .64, .44, .09, .17,  .29, -.09],
     [.502, .12, .53,-.95,  -.09, .02,-1.37,   .68, .50, .12, .18,  .31, -.10],
-    [.66,  .16, .42,-.43,  -.34,-.22,-1.04,   .45, .32, .10, .14,  .17, -.07],
-    [.782,-.14, .25,-.40, -1.28,-.49, .28,   .61, .20, .06, .11,  .06, -.05],
+    [.66,  .16, .42,-.66,  -.34,-.22,-1.04,   .45, .32, .10, .14,  .17, -.07],
+    [.782,-.14, .25,-.50, -1.28,-.49, .28,   .61, .20, .06, .11,  .06, -.05],
     [1,    .35, .05,-.13,  1.42,-.51, .02,   .11, .07, .00, .03,  .01,  .00],
   ],
 ]
@@ -1671,6 +1815,20 @@ export function createKnight({ grain = metalGrain(), mantle = mantleMap() } = {}
       gripOrientation.premultiply(desired.setFromUnitVectors(axis, temp))
     }
     right.end.quaternion.multiplyQuaternions(parentOrientation.invert(), gripOrientation)
+    // Keep the handle on the front of the breastplate while the wrist
+    // crosses the body. The bounds taper from the shoulders to the belt.
+    axis.copy(up).applyQuaternion(right.end.quaternion)
+    let clearance = 0
+    for (let i = 0; i < 3; i++) {
+      temp.copy(right.end.position).addScaledVector(axis, -0.114 * i)
+      const chest = smooth(temp.y, 0.12, 0.48)
+      const overlap = 1 - smooth(abs(temp.x), 0.183 + chest * 0.079, 0.31 + chest * 0.12)
+      clearance = max(
+        clearance,
+        (temp.z + 0.226 + chest * 0.062) * overlap * (1 - smooth(temp.y, 0.66, 0.86)),
+      )
+    }
+    right.end.position.z -= min(0.237, clearance)
   }
   function update(time, dt, state = {}) {
     const { action = 'idle', progress = 0, combo = 0 } = state
@@ -1738,7 +1896,7 @@ export function createKnight({ grain = metalGrain(), mantle = mantleMap() } = {}
     const reverse = combo === 1 && !heavy ? -1 : 1
     const overhead = heavy || combo === 2
     const strike = attacking ? 1 - smooth(p, heavy ? 0.89 : 0.82, 1) : 0
-    const grip = overhead ? strike * smooth(p, 0.04, heavy ? 0.27 : 0.19) : 0
+    const highGrip = overhead ? strike * smooth(p, 0.04, heavy ? 0.27 : 0.19) : 0
     const stepTime = reset ? 1 : dt
     const hurt = action === 'hurt' ? smooth(p, 0, 0.146) * (1 - smooth(p, 0.146, 1)) : 0
     const sinceBlock = time - (state.blockAt ?? -10)
@@ -1775,8 +1933,10 @@ export function createKnight({ grain = metalGrain(), mantle = mantleMap() } = {}
     const intercept = moving ? tap * (1 - smooth(sinceGuard, 0.101, 0.228)) : 0
     const block = moving ? smooth(sinceBlock, 0, 0.048) * (1 - smooth(sinceBlock, 0.064, 0.286)) : 0
     const parry = moving ? smooth(sinceParry, 0.009, 0.118) * (1 - smooth(sinceParry, 0.141, 0.335)) : 0
-    const catchBlade = moving ? smooth(sinceParry, -0.01, 0.033) * (1 - smooth(sinceParry, 0.036, 0.115)) : 0
+    const catchBlade = moving && sinceParry >= 0 ? 1 - smooth(sinceParry, 0.055, 0.15) : 0
     guard = moving ? max(damp(guard, hold ? 1 : 0, hold ? 13 : 14, stepTime), tap, catchBlade, parry) : 0
+    // Support the pommel when braced. The rear hand opens out as the parry sweeps away.
+    const grip = max(highGrip, guard * smooth(sinceGuard, 0.02, 0.125) * (1 - smooth(parry, 0.02, 0.56)))
     const death = action === 'death' ? smooth(p, 0, 0.9) : 0
     const heal = action === 'heal' ? smooth(p, 0, 0.43) * (1 - smooth(p, 0.69, 1)) : 0
     const dodging = action === 'dodge'
@@ -2023,13 +2183,13 @@ export function createKnight({ grain = metalGrain(), mantle = mantleMap() } = {}
     const pump = armBeat * forward
     const brace = guard
     const follow = cos(gait - 0.64) * drive
-    let yaw = 1.893 + 0.024 * sin(time * 1.39) + 0.316 * follow * forward + 0.489 * drive - 0.22 * steering
-    let pitch = -0.556 + 0.024 * breath + drive * 0.31 - 0.104 * follow
-    let wristBank = -0.126 * follow
+    let yaw = 2.028 + 0.023 * sin(time * 1.39) + 0.164 * follow * forward + 0.419 * drive - 0.142 * steering
+    let pitch = -0.523 + 0.018 * breath + drive * 0.244 - 0.069 * follow
+    let wristBank = -0.194 - 0.135 * follow
     target.set(
-      0.388 + 0.034 * drive - armBeat * side * 0.106,
-      -0.013 + 0.011 * breath + 0.142 * drive + 0.126 * max(0, -pump),
-      0.023 + 0.009 * breath + 0.341 * pump - 0.102 * drive,
+      0.421 + 0.037 * drive - armBeat * side * 0.079,
+      -0.008 + 0.009 * breath + 0.12 * drive + 0.083 * max(0, -pump),
+      -0.149 + 0.008 * breath + 0.22 * pump - 0.007 * drive,
     )
     other.set(
       -0.32 + armBeat * side * 0.13,
@@ -2053,15 +2213,15 @@ export function createKnight({ grain = metalGrain(), mantle = mantleMap() } = {}
     }
     target.lerp(
       temp.set(
-        0.25 + 0.266 * parry - 0.124 * intercept - 0.057 * catchBlade,
-        0.373 + 0.024 * weight + 0.085 * block + 0.147 * parry + 0.107 * intercept,
-        -0.459 + 0.126 * block - 0.151 * parry - 0.195 * intercept - 0.075 * catchBlade,
+        0.122 + 0.38 * parry - 0.036 * intercept + 0.043 * catchBlade,
+        0.395 + 0.021 * weight + 0.077 * block + 0.132 * parry + 0.073 * intercept,
+        -0.445 + 0.1 * block - 0.14 * parry - 0.104 * intercept - 0.056 * catchBlade,
       ),
       brace,
     )
     target.lerp(temp.set(0.62, 0.241, 0.212), hurt)
     target.lerp(temp.set(0.439, 0.08, -0.31), land * 0.84)
-    target.lerp(temp.set(0.337, 0.061 + 0.06 * rollX, -0.43), tuck)
+    target.lerp(temp.set(0.456, 0.093 + 0.06 * rollX, -0.517), tuck)
     target.lerp(temp.set(0.394, 0.048, -0.158), death)
     other.lerp(temp.set(-0.123, 0.63, -0.448), heal)
     other.lerp(temp.set(-0.241 - 0.209 * parry, 0.323 + 0.101 * block, -0.383 + 0.44 * parry), brace)
@@ -2069,9 +2229,10 @@ export function createKnight({ grain = metalGrain(), mantle = mantleMap() } = {}
     other.lerp(temp.set(-0.315 + 0.174 * rollX, -0.208, -0.411), land)
     other.lerp(temp.set(-0.313, 0.144 - 0.118 * rollX, -0.507), tuck)
     other.lerp(temp.set(-0.321, 0.126, -0.362), death)
-    yaw = mix(yaw, -0.984 + 1.958 * parry - 0.205 * block + 0.255 * intercept, brace)
+    yaw = mix(yaw, -1.04 + 2.16 * parry - 0.12 * block + 0.28 * intercept + 0.12 * catchBlade, brace)
     pitch = mix(pitch, 0.873 + 0.183 * block - 0.434 * parry - 0.298 * intercept - 0.124 * catchBlade, brace)
-    wristBank = mix(wristBank, -0.66 + 0.51 * intercept - 0.69 * parry, brace)
+    // Show the broad bevel over the shoulder, then turn the edge into the deflection.
+    wristBank = mix(wristBank, 0.15 - 0.24 * intercept - 1.37 * parry, brace)
     // Keep the blade parallel to the rotation axis while the body is tucked.
     // Unfold the arm only after the feet have started to take the weight.
     const sign = rollAxis.x > 0 ? 1 : -1
@@ -2101,7 +2262,7 @@ export function createKnight({ grain = metalGrain(), mantle = mantleMap() } = {}
     right.end.quaternion.setFromRotationMatrix(orientation).premultiply(inverse)
     other.applyQuaternion(inverse)
     if (grip > 0) {
-      other.lerp(temp.copy(right.end.position).addScaledVector(axis.applyQuaternion(inverse), -0.176), grip)
+      other.lerp(temp.copy(right.end.position).addScaledVector(axis.applyQuaternion(inverse), rearGrip), grip)
     }
     left.place(other)
     left.end.rotation.set(heal * 1.31 - drive * 0.51 - 0.128 * pump, -0.16 + pump * 0.192, 0.103)
@@ -2116,6 +2277,14 @@ export function createKnight({ grain = metalGrain(), mantle = mantleMap() } = {}
     }
     const maxRate = attacking && p >= 0.22 && p < 0.72 ? 0 : moving && guard > 0.08 ? 36 : 29
     settleWrist(dt, reset, maxRate)
+    right.fitHand()
+    if (grip > 0.999) {
+      left.end.quaternion.copy(right.end.quaternion)
+      left.end.position
+        .copy(right.end.position)
+        .addScaledVector(axis.copy(up).applyQuaternion(right.end.quaternion), rearGrip)
+    }
+    left.fitHand(max(heal, grip))
     if (tuck > 0 || (recoveringRoll && blendAge < blendDuration)) clearFloor(tuck)
     floor
       .copy(up)

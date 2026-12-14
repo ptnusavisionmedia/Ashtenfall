@@ -61,8 +61,27 @@ export function playerStrike(p) {
 }
 export const attacks = {
   sweep: { duration: 1.78, contact: 0.58, slope: 0.045, reach: 4.8, arc: 1.88, damage: 24, step: 0.7 },
-  slam: { duration: 2.12, contact: 0.58, slope: 0, reach: 5.2, arc: 0.58, damage: 35, step: 1.15 },
-  thrust: { duration: 1.62, contact: 0.58, slope: 0, reach: 6, arc: 0.43, damage: 27, step: 1.5 },
+  backhand: { duration: 1.43, contact: 0.55, slope: -0.052, reach: 4.65, arc: 1.7, damage: 21, step: 0.66 },
+  slam: {
+    duration: 2.12,
+    contact: 0.58,
+    slope: 0,
+    reach: 5.2,
+    arc: 0.58,
+    halfWidth: 1.14,
+    damage: 35,
+    step: 1.15,
+  },
+  thrust: {
+    duration: 1.62,
+    contact: 0.58,
+    slope: 0,
+    reach: 6,
+    arc: 0.43,
+    halfWidth: 0.76,
+    damage: 27,
+    step: 1.5,
+  },
   nova: { duration: 2.5, contact: 0.66, slope: 0, reach: 0, arc: 0, damage: 32, step: 0 },
 }
 
@@ -74,8 +93,16 @@ export function intersects(attacker, target, swing) {
   const crossing = swing.contact + swing.slope * clamp(offset, -swing.arc, swing.arc)
   if (attacker.progress < crossing) return false
   attacker.hit = true
+  return inReach(attacker, target, swing, offset)
+}
+
+export function inReach(attacker, target, swing, offset = angle(aim(attacker, target) - attacker.yaw)) {
+  if (Math.abs(offset) > swing.arc) return false
+  const distance = Math.hypot(target.x - attacker.x, target.z - attacker.z)
+  // A straight attack does not become wider at the tip. Include the
+  // player's radius and the small shock of the slam in the contact lane.
   return (
-    Math.abs(offset) <= swing.arc && Math.hypot(target.x - attacker.x, target.z - attacker.z) <= swing.reach
+    distance <= swing.reach && (!swing.halfWidth || Math.abs(Math.sin(offset) * distance) <= swing.halfWidth)
   )
 }
 

@@ -1,4 +1,4 @@
-// Exercise the offline build through its keyboard and UI without modifying game state.
+// Exercise the offline build through the mouse, keyboard and UI without modifying game state.
 // This replay uses a fixed 34 ms frame interval so that parries are reproducible.
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
@@ -28,6 +28,7 @@ try {
     }
   })
   await page.goto(new URL('../dist/Ashenfall.html', import.meta.url).href)
+  assert.equal(await page.getAttribute('html', 'lang'), 'en')
   await page.evaluate(() => document.fonts.ready)
   const advance = (n) => page.evaluate((count) => window.advanceFrames(count), n)
   const key = page.keyboard
@@ -48,30 +49,39 @@ try {
   await advance(2)
   await advance(1)
   assert.ok(await page.isVisible('#hud'))
+  const mouse = page.mouse
+  const right = { button: 'right' }
+  await mouse.move(640, 360)
+  await page.evaluate(() => {
+    window.addEventListener('contextmenu', (e) => {
+      if (!e.defaultPrevented) console.error('Browser menu opened over duel')
+    })
+  })
   const events = new Map([
     [1, '+w'],
     [108, '-w'],
     [116, '+f'],
     [121, '-f'],
-    [124, 'k'],
+    [124, 'middle'],
     [155, 'k'],
     [186, 'k'],
-    [245, '+f'],
-    [250, '-f'],
-    [253, 'k'],
-    [293, 'k'],
-    [377, '+w Space'],
-    [378, '-w'],
-    [396, 'k'],
-    [436, '+f'],
-    [441, '-f'],
-    [453, 'k'],
+    [269, 'right'],
+    [275, 'left'],
+    [291, 'k'],
+    [337, '+a Space'],
+    [338, '-a'],
+    [360, '+w'],
+    [378, '-w k'],
+    [415, 'right'],
+    [421, 'left'],
+    [458, 'k'],
   ])
   for (let frame = 1; frame <= 560; ) {
     const event = events.get(frame)
     if (event)
       for (const k of event.split(' ')) {
-        if (k[0] === '+') await key.down(k.slice(1))
+        if (['left', 'right', 'middle'].includes(k)) await mouse.click(640, 360, { button: k })
+        else if (k[0] === '+') await key.down(k.slice(1))
         else if (k[0] === '-') await key.up(k.slice(1))
         else await key.press(k)
       }
@@ -80,15 +90,16 @@ try {
     await advance(n)
     frame += n
     if (frame === 108) await snap('duel')
-    if (frame === 377) await snap('rage')
+    if (frame === 337) await snap('rage')
   }
   await page.waitForTimeout(400)
   await snap('victory')
   console.log(await page.textContent('#summary'))
   assert.deepEqual(errors, [])
   assert.ok(await page.isVisible('#result'))
-  assert.equal(await page.textContent('#ending'), 'Sumpah Terpenuhi')
-  assert.match(await page.textContent('#summary'), /3 tangkisan/)
+  assert.equal(await page.textContent('#ending'), 'Oath Fulfilled')
+  assert.match(await page.textContent('#summary'), /3 perfect parries/)
+  assert.equal(await page.evaluate(() => document.getElementById('life').style.transform), 'scaleX(1)')
   await key.press('Enter')
   await advance(2)
   await advance(1)
@@ -99,18 +110,47 @@ try {
   await key.press('Escape')
   assert.ok(await page.isVisible('#hud'))
 
-  // Release guard between rendered frames, then follow the parry with a light attack.
+  // Press and release the left button while still holding the right one.
   await key.down('w')
   await advance(107)
   await key.up('w')
   await advance(8)
-  await key.press('f')
+  await mouse.down(right)
   await advance(8)
-  await key.press('j')
+  await mouse.down()
+  await mouse.up()
+  await mouse.up(right)
   await advance(10)
   assert.equal(await page.textContent('#enemyHp'), '1290')
+
+  // Holding early blocks the first thrust. Releasing during pause must
+  // clear the held button and leave the player vulnerable on resume.
+  for (const pause of [false, true]) {
+    await key.press('Escape')
+    await page.click('#pause [data-go=home]')
+    await key.press('Enter')
+    await advance(2)
+    await advance(1)
+    await key.down('w')
+    await advance(107)
+    await key.up('w')
+    await mouse.move(640, 360)
+    await mouse.down(right)
+    await advance(9)
+    if (pause) {
+      await key.press('Escape')
+      await mouse.up(right)
+      await key.press('Escape')
+    }
+    await advance(7)
+    if (!pause) await mouse.up(right)
+    const bar = (id) => page.locator(id).evaluate((el) => el.style.transform)
+    assert.equal(await bar('#life'), pause ? 'scaleX(0.73)' : 'scaleX(1)')
+    assert.equal(await bar('#stamina'), pause ? 'scaleX(1)' : 'scaleX(0.77)')
+    assert.equal(await page.textContent('#enemyHp'), '1450')
+  }
   assert.deepEqual(errors, [])
-  console.log('Offline duel, retry, pause and tap-parry counter checks passed.')
+  console.log('Offline duel, retry, pause, mouse parry, counter, block and guard release checks passed.')
 } finally {
   await browser.close()
 }

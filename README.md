@@ -1,58 +1,61 @@
-# Ashenfall — Sumpah Gerhana
+# Ashenfall — Oath of the Eclipse
 
-Game aksi fantasi gelap dengan kamera orang ketiga, satu arena, dan duel dua fase melawan Vael. Game menggunakan Three.js dan Web Audio.
+A third-person dark fantasy duel built with Three.js and Web Audio. Face Vael, Warden of the Eclipse, through two phases in the Court of Dusk.
 
-## Langsung bermain
+## Play offline
 
-Buka **[dist/Ashenfall.html](dist/Ashenfall.html)** di Edge atau Chrome dengan WebGL 2. Untuk memindahkan game, cukup salin satu file HTML tersebut. Ukurannya sekitar 1 MB dan seluruh aset permainan tersedia offline.
+Open **[dist/Ashenfall.html](dist/Ashenfall.html)** in Edge or Chrome with WebGL 2 enabled. This single file includes the game, art, fonts and sound. Copy it to another computer to play offline. If you cloned the repository, follow [Development](#development) to generate the file.
 
-Pilih **Mulai Perjalanan** lalu dekati Vael. Bar merah menunjukkan nyawa, bar hijau menunjukkan stamina. Penuhi bar emas di bawah nyawa Vael dengan serangan berat atau tangkisan tepat waktu untuk membuatnya terhuyung dan menerima lebih banyak kerusakan.
+Select **Begin Duel** and approach Vael. Your red bar shows health and your green bar shows stamina. Each attempt starts with three healing flasks. The game saves your settings and best clear time in the browser when local storage is available.
 
-## Kontrol
+## Controls
 
-| Tindakan | PC | Layar sentuh |
-| --- | --- | --- |
-| Bergerak | WASD | Geser stik kiri |
-| Berlari | Tahan Shift sambil bergerak | Tarik stik melewati lingkaran hingga tepinya menyala |
-| Serangan ringan | Klik kiri atau J | Pedang |
-| Serangan berat | Klik kanan atau K | Pedang + |
-| Berguling | Spasi dan arah gerak | Panah melingkar |
-| Bertahan | Tahan F | Tahan perisai |
-| Minum ramuan | R | Botol |
-| Kunci atau lepas target | Q | Bidikan |
-| Putar kamera | Seret layar atau gunakan tombol arah | Geser di sisi kanan |
-| Jeda | Esc | Ikon jeda |
+| Action | Mouse and keyboard | Touch | Gamepad |
+| --- | --- | --- | --- |
+| Move | WASD | Drag on the left | Left stick |
+| Sprint | Hold Shift while moving | Drag past the stick’s rim until it glows | Hold A or press the left stick while moving |
+| Light attack | Left click or J | Sword | RB |
+| Heavy attack | Middle click (press the mouse wheel) or K | Sword + | RT |
+| Parry | Tap the right mouse button or F | Tap the shield | Tap LB |
+| Block | Hold the right mouse button or F | Hold the shield | Hold LB |
+| Dodge roll | Space | Curved arrow | B |
+| Drink flask | R | Bottle | X |
+| Toggle target lock | Q | Crosshair | Press the right stick |
+| Rotate camera | Drag or use the arrow keys | Drag on the right | Right stick with target lock off |
+| Pause | Esc | Pause icon | Menu |
 
-- Lepas tombol serang dan istirahat sejenak untuk mengisi stamina. Tanpa arah gerak, berguling akan membawa karakter menjauh dari Vael.
-- Ketuk **F**, tombol perisai, atau **LB** sesaat sebelum serangan mengenai karakter. Tahan untuk memblokir dengan stamina. Waktu tangkisan mengikuti posisi tebasan Vael, sehingga sisi tempat kamu berdiri ikut menentukan kapan harus menangkis.
-- Setelah tangkisan sempurna, tekan serangan ringan dalam **0,55 detik** untuk membalas dengan tusukan. Lanjutkan dengan serangan ringan lagi untuk menyambung kombo.
-- Kamu bisa menekan hindar atau tangkis saat tebasan hampir selesai. Saat berguling, siapkan serangan menjelang kaki mendarat agar langsung menyambung. Arah guling mengikuti arah saat tombol ditekan. Hindari gelombang api dengan berguling melewatinya.
-- Setiap percobaan memberi tiga ramuan. Pengaturan dan rekor waktu tercepat disimpan di browser jika penyimpanan lokal tersedia.
-- Saat target terkunci, A dan D mengitari Vael. Pilih arah saat menekan Spasi untuk berguling ke samping atau mundur tanpa berbalik. Geser layar untuk melepas kunci dan putar kamera, lalu tekan Q untuk mengunci kembali. Kecepatan kamera bebas dapat diatur di Pengaturan.
-- Pada layar sentuh, mulai geser di sisi kiri layar untuk memunculkan stik di bawah jari. Geser sedikit untuk berjalan pelan.
-- Gamepad standar memakai stik kiri untuk bergerak, stik kanan untuk kamera bebas, tekan stik kanan untuk mengunci target, tahan A untuk berlari, B untuk berguling, LB untuk menangkis, RB dan RT untuk menyerang, X untuk minum ramuan, dan Menu untuk jeda. Nama tombol mengikuti tata letak Xbox.
-- **Pengaturan → Ringan → 30 FPS** membatasi jumlah piksel, mengurangi partikel, dan memakai bayangan sederhana. Mode Adaptif mengatur resolusi saat bermain. Mode Adaptif dan Tinggi menampilkan bayangan bergerak, pantulan lingkungan pada logam, dan kilatan cahaya saat benturan. Pada layar sentuh, batas awalnya 30 FPS.
+Gamepad labels follow the Xbox layout. Use the D-pad or left stick to navigate the menu, A to select and B to go back. On touchscreens, the movement stick appears under your finger when you drag on the left.
 
-## Pengembangan
+## Reading the duel
 
-Gunakan Node.js dengan npm. Jalankan perintah ini dari folder proyek.
+- **Watch Vael’s feet and blade.** He can circle, close the gap or feint before committing to a strike. A raised blade can signal a delayed attack. Wait for the downswing before you parry. A sweep reaches each side at a different time.
+- **Parry and counter.** Tap the right mouse button just before impact. After a perfect parry, use a light attack within 0.55 seconds to riposte. Follow with another light attack to continue the combo. Holding block costs stamina each time you take a hit.
+- **Leave room for a follow-up.** Vael can chain attacks. Save enough stamina for a second dodge or block. When his attacks slow down, use heavy strikes and parries to fill the gold bar under his health. Filling it staggers him and makes him vulnerable to extra damage.
+- **Choose your roll.** With target lock on, A and D circle Vael. Pick a direction when you roll, or release movement to roll backward. You can queue a light attack or guard as your feet land.
+- **Roll through fire.** At half health, Vael enters his second phase. Roll through the expanding wave as it reaches you. A block cannot stop it.
+
+## Performance
+
+Choose **Settings → Graphics quality → Low** and set the **FPS limit** to **30** to reduce power use. Low uses simpler shadows, fewer particles and a lower rendering resolution. Adaptive adjusts resolution during play. Adaptive and High use dynamic shadows, reflections and impact lighting on supported devices. Touchscreens default to 30 FPS.
+
+## Development
+
+Install Node.js and npm, then run these commands from the project folder.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-| Perintah | Fungsi |
+| Command | Purpose |
 | --- | --- |
-| `npm run build` | Membuat versi web di `dist/index.html` dan versi satu file di `dist/Ashenfall.html` |
-| `npm run preview` | Menjalankan versi web yang sudah dibangun |
-| `npm test` | Menguji simulasi duel tanpa GPU |
-| `npm run test:browser` | Membangun game dan menguji satu duel offline dengan input keyboard di Edge melalui Playwright Core |
+| `npm run build` | Create the web build in `dist/index.html` and the standalone offline game in `dist/Ashenfall.html` |
+| `npm run preview` | Serve the web build locally |
+| `npm test` | Run combat, movement, animation and controller tests without a GPU |
+| `npm run test:browser` | Build the game and replay an offline duel in Edge using Playwright Core |
 
-Tes browser membutuhkan Edge yang terpasang di komputer. Untuk Chrome, atur variabel lingkungan `BROWSER` ke `chrome`. Di PowerShell, gunakan `npm.cmd` jika eksekusi skrip `npm.ps1` dibatasi.
+The browser test uses an installed copy of Edge. To use Chrome, set the `BROWSER` environment variable to `chrome`. If PowerShell blocks `npm.ps1`, use `npm.cmd` in place of `npm`.
 
-Logika pertarungan ada di [combat.js](src/combat.js). [world.js](src/world.js) mengatur kamera dan kualitas render. Model pemain, Vael, arena, langit, efek, dan musik dibuat lewat kode. [Catatan ilustrasi](ART.md) menyimpan sumber dan prompt gambar menu.
+[Combat](src/combat.js) handles the duel rules. [World](src/world.js) sets up the camera and rendering. The [knight](src/knight.js) and [Vael](src/warden.js) use procedural animation. The game generates stone, cloth, metal, [lighting](src/lighting.js) and [audio](src/audio.js) locally. See [Art notes](ART.md) for the menu illustration and its prompt.
 
-Gerak kaki pemain di [knight.js](src/knight.js) mengikuti jarak tempuh saat mengitari lawan, berlari, dan berganti arah. [warden.js](src/warden.js) mengatur perpindahan tumpuan Vael, reaksi serangan, dan gerak jubahnya. [lighting.js](src/lighting.js) membentuk pantulan langit dan cahaya api sekali saat arena dimuat. Tekstur batu, kain, dan logam dibuat secara lokal tanpa unduhan tambahan.
-
-Versi rilis menyertakan pemberitahuan lisensi Three.js serta font Cinzel dan EB Garamond.
+The release includes license notices for Three.js and the Cinzel and EB Garamond fonts.
