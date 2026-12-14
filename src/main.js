@@ -1,0 +1,488 @@
+import './style.css'
+import { Battle, BOSS_HP, clamp } from './combat.js'
+import { Sound } from './audio.js'
+import { World } from './world.js'
+
+const $ = (id) => document.getElementById(id)
+const all = (selector) => Array.from(document.querySelectorAll(selector))
+const sound = new Sound()
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+const settings = {
+  quality: 'auto',
+  fps: matchMedia('(pointer: coarse)').matches ? 30 : 60,
+  shake: !reduced,
+  music: 45,
+  sfx: 73,
+  muted: false,
+}
+try {
+  const saved = JSON.parse(localStorage.getItem('ashenfall') || '{}')
+  for (const k of Object.keys(settings)) if (typeof settings[k] === typeof saved[k]) settings[k] = saved[k]
+  if (!['auto', 'low', 'high'].includes(settings.quality)) settings.quality = 'auto'
+  if (![30, 60].includes(settings.fps)) settings.fps = 30
+} catch {}
+const save = () => {
+  try {
+    localStorage.setItem('ashenfall', JSON.stringify(settings))
+  } catch {}
+}
+let screen = 'titleScreen',
+  world,
+  battle,
+  selected = 0,
+  nav = []
+let lastFrame = 0,
+  renderAt = 0,
+  returnTo = 'titleScreen',
+  endTime = 0
+const keys = new Set()
+const joy = { x: 0, y: 0, id: null }
+let drag = null,
+  guardTouch = false
+const input = { x: 0, z: 0, guard: false, sprint: false }
+
+// Fine radial engraving on the menu and HUD seal.
+for (let i = 0; i < 72; i++) {
+  if (i % 18 === 0 || (i > 23 && i < 49 && i % 3)) continue
+  const ray = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+  const l = i % 9 === 0 ? 64 : i % 3 === 0 ? 54 : 39 + (i % 4)
+  ray.setAttribute('d', 'M-.64 -35L0 -' + l + 'L.64 -35Z')
+  ray.setAttribute('transform', 'rotate(' + i * 5 + ')')
+  ray.setAttribute('fill', '#e4bb71')
+  ray.setAttribute('stroke', 'none')
+  $('rays').appendChild(ray)
+}
+const jewel =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 24"><path stroke="#efd397" fill="none" d="M0 12h15l9-9 9 9h15M15 12l9 9 9-9"/><path fill="#f3d494" d="M18 12l6-6 6 6-6 6z"/></svg>'
+document.documentElement.style.setProperty(
+  '--jewel',
+  'url("data:image/svg+xml,' + encodeURIComponent(jewel) + '")',
+)
+
+const ctx = $('embers').getContext('2d')
+const motes = Array.from({ length: 95 }, () => ({
+  x: Math.random(),
+  y: Math.random(),
+  size: Math.random() ** 2,
+  phase: Math.random() * 8,
+}))
+function size() {
+  $('embers').width = Math.min(innerWidth, 1440)
+  $('embers').height = Math.round(($('embers').width * innerHeight) / innerWidth)
+  world?.resize()
+}
+function embers(t) {
+  const { width: w, height: h } = ctx.canvas
+  ctx.clearRect(0, 0, w, h)
+  ctx.fillStyle = '#ffae55'
+  ctx.shadowColor = '#ff5910'
+  ctx.shadowBlur = 6
+  for (const m of motes) {
+    const u = reduced ? 0 : t
+    const x = ((10 + m.x - ((u * (0.009 + 0.013 * m.size)) % 1)) % 1) * w
+    const y = ((10 + m.y + Math.sin(m.phase + u) * 0.011 - ((u * 0.033) % 1)) % 1) * h
+    ctx.globalAlpha = (0.37 + 0.29 * Math.sin(m.phase + u * 2)) * (0.35 + 0.92 * m.size)
+    ctx.beginPath()
+    ctx.ellipse(x, y, 0.55 + 2 * m.size, 0.38 + m.size, -0.68, 0, Math.PI * 2)
+    ctx.fill()
+  }
+}
+
+function syncSound() {
+  sound.configure(settings)
+  all('[data-go=sound]').forEach((button) => {
+    button.querySelector('use').setAttribute('href', settings.muted ? '#silent' : '#sound')
+    button.title = settings.muted ? 'Nyalakan suara' : 'Matikan suara'
+    button.setAttribute('aria-label', button.title)
+  })
+}
+syncSound()
+function qualityNote() {
+  $('qualityNote').textContent = {
+    auto: 'Resolusi menyesuaikan performa perangkat secara otomatis.',
+    low: 'Maksimal 0,46 megapiksel dengan efek sederhana. Pilih 30 FPS untuk menghemat daya.',
+    high: 'Detail lebih tajam dengan resolusi hingga 2,15 megapiksel.',
+  }[settings.quality]
+}
+for (const k of ['quality', 'fps', 'music', 'sfx', 'shake']) {
+  const el = $(k)
+  if (k === 'shake') el.checked = settings[k]
+  else el.value = settings[k]
+  el.oninput = () => {
+    settings[k] = k === 'shake' ? el.checked : k === 'quality' ? el.value : +el.value
+    if (k === 'music' || k === 'sfx') {
+      settings.muted = false
+      syncSound()
+    }
+    if (k === 'quality' || k === 'fps') {
+      world?.configure()
+      qualityNote()
+    }
+    save()
+  }
+}
+qualityNote()
+function select(n, beep = true) {
+  if (!nav.length) return
+  const pos = (n + nav.length) % nav.length
+  if (selected !== pos && beep) sound.play('hover')
+  selected = pos
+  nav.forEach((el, i) => el.classList.toggle('selected', i === pos))
+}
+function clearInput() {
+  keys.clear()
+  guardTouch = false
+  drag = null
+  joy.id = null
+  joy.x = joy.y = 0
+  $('stick').firstElementChild.style.transform = ''
+}
+function show(next) {
+  clearInput()
+  document.activeElement?.blur()
+  screen = next
+  const overlay = !['titleScreen', 'hud', 'loading'].includes(next)
+  $('loading').hidden = next !== 'loading'
+  $('titleScreen').hidden = next !== 'titleScreen' && !(overlay && !battle)
+  $('titleScreen').inert = next !== 'titleScreen'
+  $('hud').hidden = next !== 'hud'
+  $('overlay').hidden = !overlay
+  all('.panel').forEach((el) => (el.hidden = el.id !== next))
+  nav = all('#' + next + ' .choices button')
+  select(0, false)
+  lastFrame = 0
+  if (next === 'hud') sound.scene(!battle.awake ? 'play' : battle.b.enraged ? 'rage' : 'battle')
+  else if (next === 'pause') sound.scene('paused')
+  else if (next === 'titleScreen') sound.scene('title')
+}
+let feedbackTime = 0,
+  announceStart = 0
+function note(message, seconds = 1.25) {
+  $('feedback').textContent = message
+  feedbackTime = battle.time + seconds
+}
+function announce(title) {
+  $('announcement').textContent = title
+  announceStart = battle.time
+}
+function emit(name, value) {
+  world.effect(name, battle)
+  switch (name) {
+    case 'message':
+      note(value)
+      break
+    case 'awaken':
+      sound.scene('battle')
+      sound.play('roar')
+      announceStart = -10
+      break
+    case 'rage':
+      sound.scene('rage')
+      sound.play('roar')
+      note('Gerhana membara · Hindari gelombang!', 1.85)
+      break
+    case 'tell':
+      if (value === 'nova') note('Gelombang api', 1.6)
+      break
+    case 'defeat':
+    case 'victory':
+      sound.scene(name)
+      sound.play(name)
+      endTime = battle.time
+      break
+    case 'ground':
+      sound.play('impact')
+      break
+    default:
+      sound.play(name)
+      if (name === 'stagger') note('Kuda-kuda Vael runtuh', 1.65)
+      if (name === 'parry') note('Tangkisan sempurna')
+      if (name === 'break') note('Pertahanan patah')
+  }
+}
+async function start() {
+  show('loading')
+  sound.play('start')
+  // Let the loading frame paint before setting up WebGL for the first time.
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  try {
+    if (!world) world = new World($('world'), settings)
+    world.reset()
+    battle = new Battle(emit)
+    feedbackTime = 0
+    announce('Pelataran Senja')
+    const pos = world.draw(0, battle)
+    hud(pos)
+    show('hud')
+  } catch (e) {
+    console.error(e)
+    $('reason').textContent = e.message?.includes('WebGL')
+      ? 'Game ini memerlukan WebGL 2. Aktifkan akselerasi grafis di browser, lalu buka kembali game.'
+      : 'Terjadi kesalahan saat menyiapkan arena. Muat ulang game untuk mencoba lagi.'
+    battle = null
+    show('error')
+  }
+}
+const full = document.documentElement
+if (!document.fullscreenEnabled) {
+  document.querySelector('[data-go=fullscreen]').hidden = true
+  document.querySelector('.actions i').hidden = true
+}
+document.addEventListener('fullscreenchange', () => {
+  document
+    .querySelector('[data-go=fullscreen] use')
+    .setAttribute('href', document.fullscreenElement ? '#shrink' : '#expand')
+})
+function go(to) {
+  if (screen === 'loading') return
+  sound.unlock()
+  if (to !== 'sound') sound.play('choose')
+  switch (to) {
+    case 'start':
+    case 'retry':
+      start()
+      break
+    case 'resume':
+      show('hud')
+      break
+    case 'pause':
+      if (!battle.end) show('pause')
+      break
+    case 'home':
+      battle = null
+      show('titleScreen')
+      break
+    case 'guide':
+    case 'settings':
+      returnTo = screen
+      show(to)
+      break
+    case 'back':
+      show(returnTo)
+      break
+    case 'sound':
+      settings.muted = !settings.muted
+      syncSound()
+      save()
+      sound.play('choose')
+      break
+    case 'fullscreen':
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+      else full.requestFullscreen().catch(() => {})
+      break
+  }
+}
+for (const button of all('[data-go]')) {
+  button.onclick = () => go(button.dataset.go)
+  const highlight = () => {
+    const n = nav.indexOf(button)
+    if (n >= 0) select(n)
+  }
+  button.addEventListener('pointerenter', highlight)
+  button.addEventListener('focus', highlight)
+}
+const actions = { KeyJ: 'attack', KeyK: 'heavy', KeyR: 'heal', Space: 'dodge', KeyQ: 'lock' }
+addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return
+  const code = e.code
+  if (code === 'Escape' && !e.repeat) {
+    if (screen === 'hud') go('pause')
+    else if (screen === 'pause') go('resume')
+    else if (screen === 'guide' || screen === 'settings') go('back')
+    return
+  }
+  if (screen === 'hud') {
+    if (code === 'Tab') {
+      e.preventDefault()
+      return
+    }
+    keys.add(code)
+    if (actions[code]) {
+      e.preventDefault()
+      if (!e.repeat) battle.request(actions[code])
+    }
+  } else if (nav.length && !e.target.matches('input,select')) {
+    if (['ArrowUp', 'ArrowDown', 'KeyW', 'KeyS'].includes(code)) {
+      e.preventDefault()
+      sound.unlock()
+      select(selected + (['ArrowUp', 'KeyW'].includes(code) ? -1 : 1))
+      if (nav.includes(document.activeElement)) nav[selected].focus()
+    } else if ((code === 'Enter' || code === 'Space') && !e.repeat) {
+      if (e.target.matches('.actions button')) return
+      e.preventDefault()
+      nav[selected].click()
+    }
+  }
+})
+addEventListener('keyup', (e) => keys.delete(e.code))
+addEventListener('contextmenu', (e) => e.preventDefault())
+addEventListener('resize', size)
+function interrupt() {
+  clearInput()
+  if (screen === 'hud' && !battle.end) show('pause')
+}
+addEventListener('blur', interrupt)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) interrupt()
+})
+
+function moveJoy(e) {
+  const r = $('stick').getBoundingClientRect(),
+    d = r.width * 0.37
+  const x = e.clientX - r.x - r.width / 2,
+    y = e.clientY - r.y - r.height / 2
+  const f = Math.max(d, Math.hypot(x, y))
+  joy.x = x / f
+  joy.y = y / f
+  $('stick').firstElementChild.style.transform = 'translate(' + joy.x * d + 'px,' + joy.y * d + 'px)'
+}
+addEventListener('pointerdown', (e) => {
+  if (screen !== 'hud' || battle.end) return
+  const button = e.target.closest('button')
+  if (button && !button.dataset.act) return
+  e.preventDefault()
+  e.target.setPointerCapture(e.pointerId)
+  if (button) {
+    if (button.dataset.act === 'guard') guardTouch = e.pointerId
+    else battle.request(button.dataset.act)
+  } else if (e.pointerType === 'touch' && e.clientX < innerWidth * 0.45) {
+    joy.id = e.pointerId
+    moveJoy(e)
+  } else if (e.button === 2) {
+    battle.request('heavy')
+  } else {
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, mouse: e.pointerType === 'mouse' }
+  }
+})
+addEventListener('pointermove', (e) => {
+  if (screen !== 'hud') return
+  if (joy.id === e.pointerId) moveJoy(e)
+  if (drag?.id === e.pointerId) {
+    const x = e.clientX - drag.x,
+      y = e.clientY - drag.y
+    if (drag.moved || Math.hypot(x, y) > 7) {
+      drag.moved = true
+      if (battle.lock) battle.request('lock')
+      world.orbit(x, y)
+      drag.x = e.clientX
+      drag.y = e.clientY
+    }
+  }
+})
+function pointerEnd(e) {
+  if (guardTouch === e.pointerId) guardTouch = false
+  if (joy.id === e.pointerId) {
+    joy.x = joy.y = 0
+    joy.id = null
+    $('stick').firstElementChild.style.transform = ''
+  }
+  if (drag?.id === e.pointerId) {
+    if (e.type === 'pointerup' && drag.mouse && !drag.moved && screen === 'hud') battle.request('attack')
+    drag = null
+  }
+}
+addEventListener('pointerup', pointerEnd)
+addEventListener('pointercancel', pointerEnd)
+function getInput(dt) {
+  if (!battle.lock) world.orbit(+(keys.has('ArrowRight') - keys.has('ArrowLeft')) * dt * 460, 0)
+  const x = keys.has('KeyD') - keys.has('KeyA') + joy.x
+  const z = keys.has('KeyS') - keys.has('KeyW') + joy.y
+  const f = Math.max(Math.hypot(x, z), 1),
+    s = Math.sin(world.yaw),
+    c = Math.cos(world.yaw)
+  input.x = (c * x + s * z) / f
+  input.z = (c * z - s * x) / f
+  input.guard = keys.has('KeyF') || !!guardTouch
+  input.sprint = keys.has('ShiftLeft') || keys.has('ShiftRight')
+}
+function meter(id, val) {
+  $(id).style.transform = 'scaleX(' + val + ')'
+}
+function hud(pos) {
+  const { p, b, time, awake } = battle
+  meter('life', p.hp / 100)
+  meter('lifeDelay', p.hp / 100)
+  meter('stamina', p.stamina / 100)
+  $('hurt').style.opacity = p.flash
+  if ($('potions').textContent !== String(p.flasks)) $('potions').textContent = p.flasks
+  $('enemy').hidden = !awake
+  $('lesson').hidden = awake
+  $('target').hidden =
+    !battle.lock || !awake || battle.end || Math.max(Math.abs(pos.x), Math.abs(pos.y), Math.abs(pos.z)) > 1
+  if (!$('target').hidden) {
+    $('target').style.left = (pos.x + 1) * 50 + '%'
+    $('target').style.top = (1 - pos.y) * 50 + '%'
+  }
+  if (awake) {
+    meter('enemyLife', b.hp / BOSS_HP)
+    meter('enemyDelay', b.hp / BOSS_HP)
+    meter('posture', b.poise / 100)
+    if ($('enemyHp').textContent !== String(b.hp)) $('enemyHp').textContent = b.hp
+  }
+  $('feedback').style.opacity = clamp((feedbackTime - time) * 4, 0, 1)
+  $('announcement').style.opacity = clamp(
+    Math.min((time - announceStart) * 2, (announceStart + 3.1 - time) * 1.2),
+    0,
+    1,
+  )
+}
+function results() {
+  const win = battle.end === 'victory'
+  $('ending').textContent = win ? 'Sumpah Terpenuhi' : 'Kau Gugur'
+  $('result').classList.toggle('defeat', !win)
+  const m = Math.floor(battle.elapsed / 60)
+  const s = String(Math.floor(battle.elapsed) % 60).padStart(2, '0')
+  const duration = m + ':' + s
+  let heading = 'Sisa nyawa Vael  ·  ' + battle.b.hp + ' / ' + BOSS_HP
+  if (win) {
+    heading = 'Vael telah tumbang.'
+    try {
+      const key = 'ashenfall.best'
+      const best = Number(localStorage.getItem(key))
+      if (!best || battle.elapsed < best) {
+        localStorage.setItem(key, String(battle.elapsed))
+        heading = 'Rekor baru  ·  ' + duration
+      } else {
+        heading =
+          'Rekor terbaik  ·  ' + Math.floor(best / 60) + ':' + String(Math.floor(best) % 60).padStart(2, '0')
+      }
+    } catch {}
+  }
+  $('summary').textContent =
+    heading +
+    '\n' +
+    duration +
+    '   ·   ' +
+    battle.totalHits +
+    ' serangan berhasil   ·   ' +
+    battle.parries +
+    ' tangkisan sempurna'
+  document.querySelector('[data-go=retry]').textContent = win ? 'Bertarung Lagi' : 'Coba Lagi'
+  show('result')
+}
+function frame(now) {
+  requestAnimationFrame(frame)
+  if (screen === 'titleScreen') {
+    if (now - renderAt >= 1000 / 24) {
+      renderAt = now
+      embers(now / 1000)
+    }
+    return
+  }
+  if (screen !== 'hud') return
+  const target = 1000 / settings.fps
+  if (lastFrame && now < renderAt - 1.1) return
+  const elapsed = lastFrame ? now - lastFrame : target
+  renderAt = lastFrame ? Math.max(now, renderAt + target) : now + target
+  lastFrame = now
+  const dt = Math.min(0.1, elapsed / 1000)
+  getInput(dt)
+  const steps = Math.max(1, Math.ceil(dt * 90))
+  for (let i = 0; i < steps; i++) battle.tick(dt / steps, input)
+  world.adapt(elapsed)
+  hud(world.draw(dt, battle))
+  if (battle.end && battle.time - endTime > 2.36) results()
+}
+size()
+show('titleScreen')
+requestAnimationFrame(frame)

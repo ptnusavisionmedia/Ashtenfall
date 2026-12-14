@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="theme-color" content="#0e0e0e">
+  <title>Ashenfall — Sumpah Gerhana</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%2314100e' stroke='%23ebc47a' stroke-width='2'/%3E%3Cpath fill='%23f4cc80' d='M16 0l2 14 9 2-9 2-2 14-2-14-9-2 9-2z'/%3E%3C/svg%3E">
+</head>
+<body>
+<svg id="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0">
+  <defs>
+    <linearGradient id="gilt" x2="0" y2="1">
+      <stop stop-color="#af8038"/><stop offset=".44" stop-color="#ffebac"/><stop offset="1" stop-color="#ad7733"/>
+    </linearGradient>
+    <symbol id="crest" viewBox="0 0 200 140">
+      <g transform="translate(100 69)" stroke="url(#gilt)" fill="none">
+        <g id="rays"></g>
+        <circle r="29" stroke-width="1.7"/><circle r="32.5" stroke-width=".7"/>
+        <path d="M-29 0Q-24 25 0 24Q24 25 29 0Q25 29 0 29Q-25 29-29 0Z" fill="url(#gilt)"/>
+        <path d="M-59 -16Q-52 20 -14 39L0 59L14 39Q52 20 59-16Q57 21 18 40L0 61L-18 40Q-57 21-59-16Z"/>
+        <path d="M-49 -19Q-39 16 0 46Q39 16 49-19M-53 15Q-35 46 0 37Q35 46 53 15"/>
+        <path d="M0 -68L3 -33L0 -14L-3 -33Z M0 68L3 34L0 7L-3 34Z M-96 0L-33 -2L-13 0L-33 2Z M96 0L33 -2L13 0L33 2Z" stroke="none" fill="url(#gilt)"/>
+        <path d="M0 -15L3 -3L12 0L3 3L0 15L-3 3L-12 0L-3 -3Z" fill="#ffe8a6" stroke="none"/>
+        <path d="M-6 -41L0 -59L6 -41L0 -27Z M-60 0L-54 3L-48 0L-54-3Z M60 0L54 3L48 0L54-3Z"/>
+      </g>
+    </symbol>
+    <symbol id="sound" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z M16 8a6 6 0 010 8 M19 5a10 10 0 010 14"/></symbol>
+    <symbol id="silent" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z M16 9l6 6m0-6l-6 6"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V4h6m6 0h6v5m0 6v5h-6m-6 0H3v-5"/></symbol>
+    <symbol id="shrink" viewBox="0 0 24 24"><path d="M9 4v5H3m18 0h-6V4m0 16v-5h6M3 15h6v5"/></symbol>
+    <symbol id="pauseIcon" viewBox="0 0 24 24"><path stroke-width="3" d="M8 4v16m8-16v16"/></symbol>
+    <symbol id="flask" viewBox="0 0 32 36"><path d="M11 3h10v4H11zM13 7v6A10 10 0 1 0 19 13V7M10 10h12"/><path fill="#e99034" d="M9 21q4-3 7-1t7 0A7.3 7.3 0 1 1 9 21Z"/><path d="M14 26h4m-2-2v4"/></symbol>
+    <symbol id="sword" viewBox="0 0 32 32"><path d="m4 28 8-8M6 16l10 10M10 18 23 5l6-2-2 6-13 13M3 26l3 3"/></symbol>
+    <symbol id="guard" viewBox="0 0 32 32"><path d="m16 3 11 4q1 15-11 22Q4 22 5 7Z M16 3v26"/></symbol>
+    <symbol id="roll" viewBox="0 0 32 32"><path d="M5 13a11 11 0 1 1 1 9M4 6v8h8m3 5 5-9-2 9h5l-9 8 3-8Z"/></symbol>
+    <symbol id="aim" viewBox="0 0 32 32"><circle cx="16" cy="16" r="10"/><path d="M16 2v10m0 8v10M2 16h10m8 0h10"/></symbol>
+  </defs>
+</svg>
+<main>
+  <canvas id="world" aria-label="Arena tiga dimensi"></canvas>
+  <section id="titleScreen" class="screen">
+    <img src="./gerhana.webp" alt="" draggable="false" id="painting" fetchpriority="high">
+    <canvas id="embers"></canvas>
+    <div class="brand">
+      <svg class="crest"><use href="#crest"/></svg>
+      <h1>A<span>SHENFAL</span>L</h1>
+      <div class="subtitle">Sumpah Gerhana</div>
+      <nav class="choices" aria-label="Menu utama">
+        <button data-go="start">Mulai Perjalanan</button>
+        <button data-go="guide">Panduan</button>
+        <button data-go="settings">Pengaturan</button>
+      </nav>
+    </div>
+    <div class="links">
+      <div class="hint desktop"><kbd>↑</kbd><kbd>↓</kbd> Navigasi <i></i> <kbd>Enter</kbd> Pilih</div>
+      <div class="hint mobile">Ketuk untuk memilih</div>
+      <div class="actions">
+        <button data-go="sound" title="Suara" aria-label="Suara"><svg><use href="#sound"/></svg></button>
+        <i></i>
+        <button data-go="fullscreen" title="Layar penuh" aria-label="Layar penuh"><svg><use href="#expand"/></svg></button>
+      </div>
+    </div>
+  </section>
+  <section id="hud" class="screen" hidden>
+    <div id="hurt"></div>
+    <div id="status">
+      <svg class="crest"><use href="#crest"/></svg>
+      <div class="bar"><div id="lifeDelay"></div><div id="life"></div></div>
+      <div class="bar stam"><div id="stamina"></div></div>
+      <div class="potion"><svg><use href="#flask"/></svg> <span id="potions">3</span><kbd class="desktop">R</kbd></div>
+    </div>
+    <div class="actions corner">
+      <button data-go="sound" title="Suara" aria-label="Suara"><svg><use href="#sound"/></svg></button>
+      <button data-go="pause" title="Jeda (Esc)" aria-label="Jeda"><svg><use href="#pauseIcon"/></svg></button>
+    </div>
+    <div id="announcement"></div>
+    <div id="target" hidden></div>
+    <div id="feedback" aria-live="polite"></div>
+    <div id="enemy" hidden>
+      <div class="enemyText"><span>Vael, Penjaga Gerhana</span><span id="enemyHp"></span></div>
+      <div class="bar"><div id="enemyDelay"></div><div id="enemyLife"></div></div>
+      <div class="bar posture"><div id="posture"></div></div>
+    </div>
+    <div id="lesson">
+      <div class="desktop"><kbd>W A S D</kbd> Bergerak　 <kbd>Klik kiri</kbd> Serang　 <kbd>Spasi</kbd> Hindar　 <kbd>Esc</kbd> Jeda</div>
+      <div class="mobile">Geser sisi kiri untuk mendekati Vael</div>
+    </div>
+    <div class="mobile" id="touchpad">
+      <div id="stick"><b></b></div>
+      <button data-act="attack" aria-label="Serang"><svg><use href="#sword"/></svg></button>
+      <button data-act="heavy" aria-label="Serangan berat"><svg><use href="#sword"/></svg>+</button>
+      <button data-act="dodge" aria-label="Hindar"><svg><use href="#roll"/></svg></button>
+      <button data-act="guard" aria-label="Tangkis"><svg><use href="#guard"/></svg></button>
+      <button data-act="heal" aria-label="Pulihkan"><svg><use href="#flask"/></svg></button>
+      <button data-act="lock" aria-label="Kunci target"><svg><use href="#aim"/></svg></button>
+    </div>
+  </section>
+  <section id="overlay" class="screen" hidden>
+    <div class="panel" id="pause" hidden>
+      <svg class="crest"><use href="#crest"/></svg><h2>Jeda</h2>
+      <nav class="choices">
+        <button data-go="resume">Lanjutkan</button>
+        <button data-go="guide">Panduan</button>
+        <button data-go="settings">Pengaturan</button>
+        <button data-go="home">Menu Utama</button>
+      </nav>
+    </div>
+    <div class="panel boxed" id="guide" hidden>
+      <h2>Panduan</h2>
+      <p>Dekati Vael untuk memulai duel. Jaga jarak saat pedangnya menyala.</p>
+      <div class="controls desktop">
+        <span>Bergerak / Lari</span><div><kbd>W A S D</kbd> / <kbd>Shift</kbd></div>
+        <span>Serangan ringan</span><div><kbd>Klik kiri</kbd> / <kbd>J</kbd></div>
+        <span>Serangan berat</span><div><kbd>Klik kanan</kbd> / <kbd>K</kbd></div>
+        <span>Guling menghindar</span><div><kbd>Spasi</kbd></div>
+        <span>Tahan untuk menangkis</span><div><kbd>F</kbd></div>
+        <span>Minum ramuan</span><div><kbd>R</kbd></div>
+        <span>Kunci / lepas target</span><div><kbd>Q</kbd></div>
+        <span>Kamera bebas</span><div>Seret layar / <kbd>←</kbd><kbd>→</kbd></div>
+        <span>Jeda</span><div><kbd>Esc</kbd></div>
+      </div>
+      <div class="controls mobile">
+        <span>Bergerak</span><div>Geser sisi kiri</div>
+        <span>Serangan ringan / berat</span><div>Pedang / Pedang +</div>
+        <span>Hindar / Tangkis</span><div>Panah / Perisai</div>
+        <span>Minum ramuan</span><div>Botol</div>
+        <span>Kunci / lepas target</span><div>Bidikan</div>
+        <span>Kamera bebas</span><div>Geser sisi kanan</div>
+      </div>
+      <p class="advice">Istirahat sejenak untuk memulihkan stamina. Tangkis tepat sebelum hantaman untuk merusak kuda-kuda Vael. Hindari gelombang api dengan berguling.</p>
+      <nav class="choices"><button data-go="back">Kembali</button></nav>
+    </div>
+    <div class="panel boxed" id="settings" hidden>
+      <h2>Pengaturan</h2>
+      <label>Kualitas grafis<select id="quality"><option value="auto">Adaptif</option><option value="low">Ringan</option><option value="high">Tinggi</option></select></label>
+      <label>Batas FPS<select id="fps"><option>60</option><option>30</option></select></label>
+      <label>Volume musik<input id="music" type="range" min="0" max="100"></label>
+      <label>Volume efek<input id="sfx" type="range" min="0" max="100"></label>
+      <label>Getaran kamera<input id="shake" type="checkbox"></label>
+      <p class="advice" id="qualityNote"></p>
+      <nav class="choices"><button data-go="back">Kembali</button></nav>
+    </div>
+    <div class="panel" id="result" hidden>
+      <svg class="crest"><use href="#crest"/></svg>
+      <h2 id="ending"></h2><p id="summary"></p>
+      <nav class="choices"><button data-go="retry">Coba Lagi</button><button data-go="home">Menu Utama</button></nav>
+    </div>
+    <div class="panel" id="error" hidden><h2>Arena belum siap</h2><p id="reason"></p><nav class="choices"><button data-go="home">Kembali</button></nav></div>
+  </section>
+  <div id="loading" class="screen" hidden><svg class="crest"><use href="#crest"/></svg>Memuat arena</div>
+</main>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

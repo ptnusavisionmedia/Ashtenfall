@@ -1,0 +1,51 @@
+# Ashenfall — Sumpah Gerhana
+
+Game aksi fantasi gelap dengan kamera orang ketiga, satu arena, dan duel dua fase melawan Vael. Game menggunakan Three.js dan Web Audio.
+
+## Langsung bermain
+
+Buka **[dist/Ashenfall.html](dist/Ashenfall.html)** di Edge atau Chrome dengan WebGL 2. Untuk memindahkan game, cukup salin satu file HTML tersebut. Ukurannya sekitar 1 MB dan seluruh aset permainan tersedia offline.
+
+Pilih **Mulai Perjalanan** lalu dekati Vael. Bar merah menunjukkan nyawa, bar hijau menunjukkan stamina. Penuhi bar emas di bawah nyawa Vael dengan serangan berat atau tangkisan tepat waktu untuk membuatnya terhuyung dan menerima lebih banyak kerusakan.
+
+## Kontrol
+
+| Tindakan | PC | Layar sentuh |
+| --- | --- | --- |
+| Bergerak | WASD | Geser stik kiri |
+| Berlari | Tahan Shift sambil bergerak | — |
+| Serangan ringan | Klik kiri atau J | Pedang |
+| Serangan berat | Klik kanan atau K | Pedang + |
+| Berguling | Spasi dan arah gerak | Panah melingkar |
+| Bertahan | Tahan F | Tahan perisai |
+| Minum ramuan | R | Botol |
+| Kunci atau lepas target | Q | Bidikan |
+| Putar kamera | Seret layar, atau gunakan ← dan → setelah melepas target | Geser di sisi kanan |
+| Jeda | Esc | Ikon jeda |
+
+- Lepas tombol serang dan istirahat sejenak untuk mengisi stamina. Tanpa arah gerak, berguling akan membawa karakter menjauh dari Vael.
+- Tekan tangkis sesaat sebelum tebasan mendarat. Saat gelombang api mendekat, bergulinglah melewatinya.
+- Setiap percobaan memberi tiga ramuan. Pengaturan dan rekor waktu tercepat disimpan di browser jika penyimpanan lokal tersedia.
+- **Pengaturan → Ringan → 30 FPS** membatasi jumlah piksel, mengurangi partikel, dan menghemat daya. Mode Adaptif mengatur resolusi saat bermain. Pada layar sentuh, batas awalnya 30 FPS.
+
+## Pengembangan
+
+Gunakan Node.js dengan npm. Jalankan perintah ini dari folder proyek.
+
+```sh
+npm ci
+npm run dev
+```
+
+| Perintah | Fungsi |
+| --- | --- |
+| `npm run build` | Membuat versi web di `dist/index.html` dan versi satu file di `dist/Ashenfall.html` |
+| `npm run preview` | Menjalankan versi web yang sudah dibangun |
+| `npm test` | Menguji simulasi duel tanpa GPU |
+| `npm run test:browser` | Membangun game dan menguji satu duel offline dengan input keyboard di Edge melalui Playwright Core |
+
+Tes browser membutuhkan Edge yang terpasang di komputer. Untuk Chrome, atur variabel lingkungan `BROWSER` ke `chrome`. Di PowerShell, gunakan `npm.cmd` jika eksekusi skrip `npm.ps1` dibatasi.
+
+Logika pertarungan ada di [combat.js](src/combat.js). [world.js](src/world.js) mengatur kamera dan kualitas render. Model pemain, Vael, arena, langit, efek, dan musik dibuat lewat kode. [Catatan ilustrasi](ART.md) menyimpan sumber dan prompt gambar menu.
+
+Versi rilis menyertakan pemberitahuan lisensi Three.js serta font Cinzel dan EB Garamond.
