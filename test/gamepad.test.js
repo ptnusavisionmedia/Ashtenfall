@@ -10,8 +10,24 @@ function setup() {
     buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })),
   }
   const input = new GamepadInput(() => [null, pad])
-  return { pad, poll: () => input.poll(1 / 60) }
+  return { input, pad, poll: () => input.poll(1 / 60) }
 }
+
+test('resuming with LB down requires a release before it can cancel another attack', () => {
+  const { input, pad, poll } = setup()
+  poll()
+  pad.buttons[4].pressed = true
+  assert.deepEqual(poll().pressed, ['guard'])
+  input.clearGuard()
+  assert.ok(!input.state.guard)
+  assert.ok(!poll().guard)
+  assert.deepEqual(poll().pressed, [])
+  pad.buttons[4].pressed = false
+  poll()
+  pad.buttons[4].pressed = true
+  assert.deepEqual(poll().pressed, ['guard'])
+  assert.ok(poll().guard)
+})
 
 test('a fresh connection ignores held buttons until release, then emits edges only once', () => {
   const { pad, poll } = setup()
@@ -36,6 +52,7 @@ test('a fresh connection ignores held buttons until release, then emits edges on
     'lock',
     'up',
     'down',
+    'guard',
     'back',
   ])
   assert.equal(poll(), state)

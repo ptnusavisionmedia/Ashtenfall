@@ -137,6 +137,7 @@ function select(n, beep = true) {
 }
 function clearInput() {
   keys.clear()
+  controller.clearGuard()
   guardPointer = null
   drag = null
   resetJoy()
@@ -285,7 +286,7 @@ for (const button of all('[data-go]')) {
   button.addEventListener('pointerenter', highlight)
   button.addEventListener('focus', highlight)
 }
-const actions = { KeyJ: 'attack', KeyK: 'heavy', KeyR: 'heal', Space: 'dodge', KeyQ: 'lock' }
+const actions = { KeyJ: 'attack', KeyK: 'heavy', KeyF: 'guard', KeyR: 'heal', Space: 'dodge', KeyQ: 'lock' }
 addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return
   const code = e.code
@@ -300,8 +301,9 @@ addEventListener('keydown', (e) => {
       e.preventDefault()
       return
     }
+    // A key held through pause can send repeats without a new press.
+    if (code === 'KeyF' && e.repeat) return
     keys.add(code)
-    if (code === 'KeyF' && !e.repeat) battle.request('guard')
     if (actions[code]) {
       e.preventDefault()
       if (!e.repeat) requestAction(actions[code])
@@ -370,15 +372,20 @@ function moveJoy(e) {
 }
 function raiseGuard(e) {
   guardPointer = e.pointerId
-  if (drag?.id === e.pointerId) drag = null
-  battle.request('guard')
+  requestAction('guard')
 }
 function beginDrag(e) {
-  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, mouse: e.pointerType !== 'touch' }
+  drag = {
+    id: e.pointerId,
+    x: e.clientX,
+    y: e.clientY,
+    moved: false,
+    attackOnRelease: e.pointerType !== 'touch',
+  }
 }
 function endDrag(e, released) {
   if (drag?.id !== e.pointerId) return
-  if (released && drag.mouse && !drag.moved && screen === 'hud') requestAction('attack')
+  if (released && drag.attackOnRelease && !drag.moved && screen === 'hud') requestAction('attack')
   drag = null
 }
 addEventListener('pointerdown', (e) => {
@@ -401,11 +408,7 @@ addEventListener('pointermove', (e) => {
   if (screen !== 'hud' || battle.end) return
   // With one mouse button already down, further button changes arrive as
   // pointermove. A counter can start before the player lets go of guard.
-  if (
-    e.pointerType === 'mouse' &&
-    e.button !== -1 &&
-    (guardPointer === e.pointerId || drag?.id === e.pointerId)
-  ) {
+  if (e.pointerType === 'mouse' && e.button !== -1 && e.target.hasPointerCapture?.(e.pointerId)) {
     if (e.button === 2) {
       if (e.buttons & 2) raiseGuard(e)
       else guardPointer = null
@@ -449,6 +452,9 @@ function readMovement() {
   input.z = (c * z - s * x) / f
 }
 function requestAction(action) {
+  // A click begun before a defensive input may still orbit the camera.
+  // Its later release must not enqueue the old swing as a counterattack.
+  if (drag && (action === 'guard' || action === 'dodge')) drag.attackOnRelease = false
   readMovement()
   const moving = Math.hypot(input.x, input.z) > 0.035
   battle.request(action, moving ? Math.atan2(-input.x, -input.z) : undefined)
@@ -469,7 +475,7 @@ function pollController(dt) {
     if (mode !== screen) return
     if (mode === 'hud') {
       if (action === 'pause') go('pause')
-      else if (['lock', 'attack', 'heavy', 'heal', 'dodge'].includes(action)) requestAction(action)
+      else if (['lock', 'attack', 'heavy', 'guard', 'heal', 'dodge'].includes(action)) requestAction(action)
     } else if (action === 'down' || action === 'up') {
       select(selected + (action === 'down' ? 1 : -1))
     } else if (action === 'accept') nav[selected]?.click()

@@ -386,6 +386,7 @@ export function createFX(scene, knight, warden, clouds) {
   const ring = novaRing(scene, clouds)
   const fire = sparks(scene),
     dust = floorDust(scene, clouds)
+  let wasSwinging = false
   function burst(name, battle, intercept) {
     if (name === 'parry') clash.burst(intercept)
     fire.burst(name, battle, intercept)
@@ -398,6 +399,9 @@ export function createFX(scene, knight, warden, clouds) {
   }
   function update(dt, { p, b, wave, time: t }) {
     const swing = playerStrike(p)
+    // End the outgoing ribbon before sampling a deflection from the guard pose.
+    if (wasSwinging && !swing) hero(-1, false)
+    wasSwinging = !!swing
     const parry = t - p.parryAt
     const deflect = !swing && p.action !== 'dodge' && parry >= 0 && parry < 0.152
     const attack = swing && p.progress >= swing.trailIn && p.progress <= swing.trailOut
@@ -408,6 +412,7 @@ export function createFX(scene, knight, warden, clouds) {
     tick(dt)
   }
   function reset() {
+    wasSwinging = false
     hero(-1, false)
     boss(-1, false)
     ring(0, null)

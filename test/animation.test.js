@@ -1,9 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Line3, Triangle, Vector3 } from 'three'
+import { Line3, Scene, Triangle, Vector3 } from 'three'
 import { createKnight } from '../src/knight.js'
 import { createWarden } from '../src/warden.js'
+import { createFX } from '../src/fx.js'
 import { attacks, playerStrike } from '../src/strikes.js'
+import { World } from '../src/world.js'
 
 // Exercise the actual articulated meshes. Textures do not affect joint positions.
 const knight = createKnight({ grain: null, mantle: null })
@@ -147,6 +149,49 @@ test('the pommel clears the upper arm plates when drawing back from a riposte', 
         }
       }
     }
+  }
+})
+
+test('a parry during the overhead windup keeps the clash in front of the knight', () => {
+  const world = {
+    knight,
+    warden,
+    intercept: new Vector3(),
+    swordTip: new Vector3(),
+    guardLocal: new Vector3(),
+  }
+  const b = { action: 'thrust', x: 0, z: -2.5, yaw: Math.PI }
+  for (const fps of [30, 60, 120]) {
+    toContact(knight, 'heavy', 0, 0.98, 0.4, fps)
+    const time = 0.4 * 0.98 + 1 / fps
+    const p = { action: 'guard', x: 0, z: 0, guardAt: time, parryAt: -10, blockAt: -10 }
+    knight.update(time, 1 / fps, p)
+    World.prototype.guardTarget.call(world, { p, b, time })
+    const { y, z } = world.intercept
+    assert.ok(z < -0.4 && y >= 1.22 && y < 2, `contact at ${fps} fps`)
+  }
+})
+
+test('a cancel clears the swing trail before drawing the new parry or roll pose', () => {
+  const scene = new Scene()
+  const fx = createFX(scene, knight, warden, { value: null })
+  for (const action of ['guard', 'dodge']) {
+    fx.reset()
+    knight.update(0, 0, { action: 'idle' })
+    const step = (time, pose) => {
+      const p = { combo: 0, parryAt: -10, ...pose }
+      knight.update(time, 1 / 60, p)
+      fx.update(1 / 60, { time, p, b: { action: 'idle' } })
+    }
+    step(10 / 60, { action: 'attack', progress: 0.3 })
+    step(11 / 60, { action: 'attack', progress: 0.33 })
+    const trail = scene.children.find((obj) => obj.visible)
+    assert.ok(trail)
+    const defense = { action, parryAt: action === 'guard' ? 12 / 60 : -10 }
+    step(12 / 60, { ...defense, progress: 0.03 })
+    assert.ok(!trail.visible)
+    step(13 / 60, { ...defense, progress: 0.06 })
+    assert.equal(trail.visible, action === 'guard')
   }
 })
 

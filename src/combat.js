@@ -16,15 +16,16 @@ const advance = (a, d) => {
   a.z -= Math.cos(a.yaw) * d
 }
 const free = (s) => ['idle', 'walk', 'run', 'guard'].includes(s)
-// Recovery gates are measured on the outgoing animation. A committed
-// strike has to pass contact before a defensive action can take over.
-function canTransition(p, next) {
+const striking = (action) => action === 'attack' || action === 'heavy'
+function canTransition(p, next, freshPress = true) {
   if (free(p.action)) return true
   const t = p.progress
   const light = p.action === 'attack'
-  if (light || p.action === 'heavy') {
-    if (next === 'dodge') return t >= (light ? 0.56 : 0.67)
-    if (next === 'guard') return t >= (light ? 0.56 : 0.695)
+  if (striking(p.action)) {
+    if (next === 'dodge') return true
+    // A held block waits until the blade passes the target, even on the
+    // far side of a sweep. A new press interrupts at any point.
+    if (next === 'guard') return freshPress || (p.hit && t >= (light ? 0.56 : 0.695))
     if (next === 'attack') return t >= (light && p.combo < 2 ? 0.73 : 0.86)
     if (light && next === 'heavy') return t >= 0.79
   }
@@ -54,6 +55,7 @@ const actor = (z, yaw, hp) => ({
   hit: false,
 })
 function act(a, action, duration = 1) {
+  if (a.riposte && action !== 'attack') a.riposte = false
   a.action = action
   a.progress = 0
   a.hit = false
@@ -108,13 +110,26 @@ export class Battle {
       this.emit('message', this.lock ? 'Target locked' : 'Free camera')
     } else if (Object.hasOwn(buffer, action)) {
       if (action === 'guard') this.guardDown = true
-      if (this.pending?.action === 'dodge' && action !== 'dodge') return
+      const queued = this.pending
+      if (queued && queued.action !== action) {
+        const canRoll = this.p.stamina >= costs.dodge
+        if (action === 'dodge' && !canRoll) {
+          if (queued.action !== 'guard') this.emit('message', 'Out of stamina')
+          return
+        }
+        // Resolve simultaneous presses in order: roll, guard, follow-up.
+        // Hit-stop freezes time, but a later step can replace an early tap.
+        if (queued.at === this.time) {
+          if (queued.action === 'dodge' && canRoll) return
+          if (queued.action === 'guard' && action !== 'dodge') return
+        }
+      }
       // A neutral back roll is also a direction. A late stick movement
       // after the button was pressed must not turn it into a forward roll.
       if (action === 'dodge' && direction === undefined) {
         direction = (this.lock ? aim(this.p, this.b) : this.p.yaw) + Math.PI
       }
-      this.pending = { action, direction, until: this.time + buffer[action] }
+      this.pending = { action, direction, at: this.time, until: this.time + buffer[action] }
     }
   }
   clearInput() {
@@ -174,21 +189,30 @@ export class Battle {
     // The parry timer starts when the arms can actually move into guard.
     if (this.pending?.until < this.time) this.pending = null
     const queued = this.pending?.action
+    let guardPressed = false
     const deflecting = this.time - p.parryAt < 0.068 && (queued === 'attack' || queued === 'heavy')
     if (queued && !deflecting && canTransition(p, queued)) {
       const yawAtPress = this.pending.direction ?? (moving ? yaw : undefined)
       this.pending = null
       if (queued === 'guard') {
-        if (p.stamina > 0 && this.time - p.guardAt >= 0.34) {
-          p.guardAt = this.time
-          this.parryUntil = this.time + parryWindow
+        if (p.stamina <= 0) this.emit('message', 'Out of stamina')
+        else {
+          guardPressed = true
           this.comboTimer = 0
-          this.emit('raiseGuard')
+          if (this.time - p.guardAt >= 0.34) {
+            p.guardAt = this.time
+            this.parryUntil = this.time + parryWindow
+            this.emit('raiseGuard')
+          }
         }
       } else this.activate(queued, yawAtPress)
     }
-    const guarding = p.stamina > 0 && (input.guard || this.time < this.parryUntil)
-    if (guarding && !this.pending && !free(p.action) && canTransition(p, 'guard')) act(p, 'idle')
+    // A tap released between frames can still interrupt a cut on cooldown.
+    // Only the timer above can grant a new perfect parry.
+    const guarding = guardPressed || (p.stamina > 0 && (input.guard || this.time < this.parryUntil))
+    if (guarding && !this.pending && !free(p.action) && canTransition(p, 'guard', guardPressed)) {
+      act(p, 'guard')
+    }
     p.guard = guarding && free(p.action) ? p.guard + dt : 0
 
     const prev = p.progress
@@ -221,7 +245,7 @@ export class Battle {
         p.hp = Math.min(100, p.hp + 55)
         this.emit('heal')
       }
-    } else if (p.action === 'attack' || p.action === 'heavy') {
+    } else if (striking(p.action)) {
       const heavy = p.action === 'heavy'
       const swing = playerStrike(p)
       const { contact, trailIn } = swing

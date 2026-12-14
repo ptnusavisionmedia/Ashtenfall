@@ -114,12 +114,14 @@ export class World {
     const recoil = time - Math.max(p.parryAt, p.blockAt) < 0.19
     if (!recoil && !(p.action === 'guard' && swing?.step && inReach(b, p, swing))) return null
     if (!recoil || this.clash) {
-      // Sample just past the hilt. A tap on the very frame of contact can
-      // precede the first raised pose, in which case use the guard stance.
+      // During a cancel the hand can still be overhead or behind the player.
+      // Keep the incoming strike and its sparks near the normal guard stance.
       this.knight.base.getWorldPosition(this.intercept)
       this.knight.tip.getWorldPosition(this.swordTip)
       this.intercept.lerp(this.swordTip, 0.21)
-      if (this.intercept.y < 1.22) contactPoint('parry', p, b, this.intercept)
+      const stance = contactPoint('parry', p, b, this.guardLocal)
+      if (this.intercept.y < 1.22 || this.intercept.distanceToSquared(stance) > 0.8 ** 2)
+        this.intercept.copy(stance)
     }
     if (this.clash) {
       this.fx.burst(this.clash, battle, this.intercept)

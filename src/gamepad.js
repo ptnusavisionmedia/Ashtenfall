@@ -32,6 +32,13 @@ export class GamepadInput {
     this.state = { x: 0, z: 0, lookX: 0, lookY: 0, sprint: false, guard: false, pressed: [] }
   }
 
+  // A bumper held across a menu change must not cancel the current attack
+  // or start a new parry window on the first frame after resuming.
+  clearGuard() {
+    this.blocked |= this.previous & (1 << 4)
+    this.state.guard = false
+  }
+
   poll(dt) {
     const out = this.state
     out.pressed.length = 0
@@ -80,6 +87,8 @@ export class GamepadInput {
     for (let i = 0; i <= 13; i++) {
       if (pressed & (1 << i) && edges[i]) out.pressed.push(edges[i])
     }
+    // Resolve a fresh guard after attacks from the same controller sample.
+    if (pressed & (1 << 4)) out.pressed.push('guard')
     if (pressed & (1 << 1)) out.pressed.push('back')
     return out
   }

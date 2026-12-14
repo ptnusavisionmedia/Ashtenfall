@@ -149,6 +149,47 @@ try {
     assert.equal(await bar('#stamina'), pause ? 'scaleX(1)' : 'scaleX(0.77)')
     assert.equal(await page.textContent('#enemyHp'), '1450')
   }
+
+  // Release an old mouse click after a defensive cancel. Only a click
+  // that starts after the cancel should spend stamina on another swing.
+  await key.press('Escape')
+  await page.click('#pause [data-go=home]')
+  await key.press('Enter')
+  await advance(2)
+  await advance(1)
+  const stamina = () => page.locator('#stamina').evaluate((el) => el.style.transform)
+  await key.press('k')
+  await advance(2)
+  await mouse.move(640, 360)
+  await mouse.down()
+  await key.press('f')
+  await advance(1)
+  await mouse.up()
+  await advance(1)
+  assert.equal(await stamina(), 'scaleX(0.73)')
+  await mouse.click(640, 360)
+  await advance(1)
+  assert.equal(await stamina(), 'scaleX(0.59)')
+
+  await mouse.down()
+  await key.press('Space')
+  await advance(12)
+  await mouse.up()
+  await advance(4)
+  assert.equal(await stamina(), 'scaleX(0.4)')
+
+  // The right-button chord must also interrupt a still-held middle-button heavy.
+  await advance(90)
+  const middle = { button: 'middle' }
+  await mouse.down(middle)
+  await advance(1)
+  await mouse.down(right)
+  await advance(1)
+  await mouse.up(middle)
+  await mouse.up(right)
+  await mouse.click(640, 360)
+  await advance(1)
+  assert.equal(await stamina(), 'scaleX(0.59)')
   assert.deepEqual(errors, [])
   console.log('Offline duel, retry, pause, mouse parry, counter, block and guard release checks passed.')
 } finally {
